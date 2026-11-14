@@ -34,6 +34,7 @@
       CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_xhbm_container_mount_files_entity_container_entity_mount ON xhbm_container_mount_files_entity (container_entity_mount);
       ```
       An interrupted `CONCURRENTLY` build leaves an invalid index behind, which `IF NOT EXISTS` then skips and queries don't use. `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;` lists any; drop each with `DROP INDEX CONCURRENTLY` and run its statement again.
+* [#28](https://github.com/NrgXnat/container-service/pull/28): A batch launch now records its number of targets and steps with XNAT, so the Activity tab follows the batch's targets instead of the workflows saved so far. An orchestration batch now finishes once every target has run every step, and a batch starts at 0% instead of NaN%. Needs [NrgXnat/xnat#173](https://github.com/NrgXnat/xnat/pull/173).
 
 ## 3.9.0
 
