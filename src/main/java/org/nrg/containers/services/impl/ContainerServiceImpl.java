@@ -2495,7 +2495,11 @@ public class ContainerServiceImpl implements ContainerService {
         if (failures > 0) {
             log.error("Bulk launch had {} failures out of {} targets. BulkLaunchId: {}", failures, targets.size(), bulkLaunchId);
         }
-        recordBulkLaunch(bulkLaunchId, userI, targets.size() - failures, steps);
+        // Without a project, each target's launch looks for an orchestration in the target's own project, so this
+        // batch's number of steps isn't known here, and XNAT counts its workflows instead
+        if (StringUtils.isNotBlank(project)) {
+            recordBulkLaunch(bulkLaunchId, userI, targets.size() - failures, steps);
+        }
         return reportBuilder.build();
     }
 
