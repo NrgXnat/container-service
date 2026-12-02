@@ -89,6 +89,11 @@ var XNAT = getObject(XNAT || {});
          $detailsDiv.append(table);
      }
 
+    // A batch's targets can be several scans of one session, so a row is the item and, for a scan, the scan
+    XNAT.plugin.containerService.activityRowKey = function(workflow) {
+        return workflow['scanId'] ? workflow['itemId'] + ' ' + workflow['scanId'] : workflow['itemId'];
+    }
+
     XNAT.plugin.containerService.renderOrchestrationActivity = function(itemIds, workflows, detailsTag, total, steps) {
             let workflowsOrganizedByElements = [];
             for (let i = 0; i < itemIds.length; i++) {
@@ -100,16 +105,18 @@ var XNAT = getObject(XNAT || {});
 
             if (workflows) {
                 $.each(workflows, function(k, v) {
-                    let index = itemIds.indexOf(v['itemId']);
+                    let index = itemIds.indexOf(XNAT.plugin.containerService.activityRowKey(v));
+                    // The row shows the item; a scan's row shows its session
+                    workflowsOrganizedByElements[index].itemId = v['itemId'];
                     let icon = '';
                     if (v['status'].toLowerCase().includes('failed')) {
-                        icon = '<i class="fa-regular fa-circle-xmark"></i>';
+                        icon = '<i class="fa fa-times-circle-o" style="margin-left:3px"></i>';
                         clazz = 'error';
                     } else if (v['status'].toLowerCase() === 'complete') {
-                        icon = '<i class="fa-regular fa-square-check"></i>';
+                        icon = '<i class="fa fa-check-square-o" style="margin-left:3px"></i>';
                         clazz = 'success';
                     } else if (v['status'].toLowerCase() === 'running') {
-                        icon = '<i class="fa-solid fa-person-running"></i>';
+                        icon = '<i class="fa fa-cog fa-spin" style="margin-left:3px"></i>';
                     } else {
                         clazz = 'info';
                     }
@@ -165,8 +172,9 @@ var XNAT = getObject(XNAT || {});
         let itemIds = [];
         if (workflows) {
              $.each(workflows, function(k, v) {
-                if (itemIds.indexOf(v['itemId']) === -1 ) {
-                   itemIds.push(v['itemId'])
+                const rowKey = XNAT.plugin.containerService.activityRowKey(v);
+                if (itemIds.indexOf(rowKey) === -1 ) {
+                   itemIds.push(rowKey)
                 }
                 if (v['status'] === 'Complete') {
                    ++workflowCount;
