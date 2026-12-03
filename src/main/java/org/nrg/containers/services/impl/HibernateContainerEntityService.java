@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.nrg.containers.daos.ContainerEntityRepository;
 import org.nrg.containers.events.model.ContainerEvent;
+import org.nrg.containers.events.model.DockerContainerEvent;
 import org.nrg.containers.model.command.entity.CommandType;
 import org.nrg.containers.model.container.ContainerBuildDirRow;
 import org.nrg.containers.model.container.entity.ContainerEntity;
@@ -197,6 +198,31 @@ public class HibernateContainerEntityService
         final ContainerEntityHistory added = addContainerHistoryItem(containerEntity,
                 ContainerEntityHistory.fromContainerEvent(containerEvent, containerEntity), userI);
         return added == null ? null : containerEntity; // Return null if we've already added the history item
+    }
+
+    @Override
+    @Nullable
+    public ContainerEntity addDockerExitEventToHistory(final ContainerEvent exitEvent, final UserI userI) {
+        // The row lock is held until this transaction commits, after the history insert. A second exit for the same
+        // container, on this node or another, waits here until then, and its check then sees this one's entry.
+        final ContainerEntity containerEntity = getDao().retrieveByContainerIdForUpdate(exitEvent.backendId());
+        if (containerEntity == null) {
+            log.debug("This event is not about a container we are interested in.");
+            return null;
+        }
+        if (hasRecordedDockerExit(containerEntity)) {
+            log.debug("Container {} already has an exit recorded", containerEntity.getId());
+            return null;
+        }
+        final ContainerEntityHistory added = addContainerHistoryItem(containerEntity,
+                ContainerEntityHistory.fromContainerEvent(exitEvent, containerEntity), userI);
+        return added == null ? null : containerEntity;
+    }
+
+    private static boolean hasRecordedDockerExit(final ContainerEntity containerEntity) {
+        return containerEntity.getHistory().stream()
+                .anyMatch(history -> "event".equals(history.getEntityType()) &&
+                        DockerContainerEvent.EXIT_STATUS.equals(history.getStatus()));
     }
 
     @Override
