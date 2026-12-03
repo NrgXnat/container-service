@@ -3,6 +3,7 @@ package org.nrg.containers.daos;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.hibernate.Hibernate;
+import org.hibernate.LockMode;
 import org.hibernate.criterion.Criterion;
 import org.hibernate.criterion.MatchMode;
 import org.hibernate.criterion.Order;
@@ -66,6 +67,23 @@ public class ContainerEntityRepository extends AbstractHibernateDAO<ContainerEnt
                 .add(Restrictions.disjunction()
                         .add(Restrictions.eq("containerId", containerId))
                         .add(Restrictions.eq("serviceId", containerId)))
+                .uniqueResult();
+        initialize(containerEntity);
+        return containerEntity;
+    }
+
+    /**
+     * Retrieves the container with this Docker container id and locks its row ({@code SELECT ... FOR UPDATE}) until
+     * the current transaction ends. Another transaction asking for the same lock waits until then. Call it before
+     * anything else in the transaction reads the container, so that what is read includes everything committed
+     * before the lock was granted.
+     */
+    @Nullable
+    public ContainerEntity retrieveByContainerIdForUpdate(final @Nonnull String containerId) {
+        final ContainerEntity containerEntity = getSession()
+                .createQuery("select c from ContainerEntity as c where c.containerId = :containerId", ContainerEntity.class)
+                .setParameter("containerId", containerId)
+                .setLockMode("c", LockMode.PESSIMISTIC_WRITE)
                 .uniqueResult();
         initialize(containerEntity);
         return containerEntity;

@@ -29,11 +29,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.CoreMatchers.is;
-import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mockStatic;
@@ -44,6 +41,9 @@ import static org.mockito.Mockito.when;
  * for it. The updater then reports the exit itself, with the time Docker says the container finished. That
  * event must finalize a container whose "die" never arrived, and must not finalize one a second time when the
  * real "die" was recorded after all.
+ *
+ * <p>Two exits consumed at the same time, on one node or two, are covered against a database in
+ * {@link DockerExitRecordingTest}, since the lock that serializes them is on the container's row.
  */
 @RunWith(MockitoJUnitRunner.class)
 public class DockerMissedExitEventTest {
@@ -148,50 +148,6 @@ public class DockerMissedExitEventTest {
         assertThat(finalizeRequests.size(), is(1));
     }
 
-    /**
-     * The real "die" and the updater's report consumed at the same time. The second one must wait until the first
-     * is recorded, and then skip it; checking first and recording later lets both through.
-     */
-    @Test
-    public void exitsConsumedAtTheSameTimeFinalizeOnce() throws Exception {
-        final ContainerEntity containerEntity = startedContainer();
-        when(containerEntityService.retrieve(CONTAINER_ID)).thenReturn(containerEntity);
-        final AtomicReference<Thread> updaterReport = new AtomicReference<>();
-        final AtomicReference<Throwable> updaterReportFailure = new AtomicReference<>();
-        final Answer<?> recordEvent = recordEventAnswer(containerEntity);
-
-        // While the "die" is being recorded, consume the updater's report on another thread, and give it until
-        // it blocks or finishes before the "die" is recorded.
-        when(containerEntityService.addContainerEventToHistory(any(ContainerEvent.class), any(UserI.class)))
-                .thenAnswer(invocation -> {
-                    final Thread thread = new Thread(() -> {
-                        // Static mocks only apply on the thread that made them.
-                        try (final MockedStatic<Users> users = mockStatic(Users.class)) {
-                            users.when(() -> Users.getUser(USER_LOGIN)).thenReturn(user);
-                            containerService.processEvent(exitReportedByTheUpdater());
-                        } catch (Throwable t) {
-                            updaterReportFailure.set(t);
-                        }
-                    });
-                    updaterReport.set(thread);
-                    thread.start();
-                    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                    while (thread.getState() != Thread.State.WAITING && thread.getState() != Thread.State.TERMINATED
-                            && System.nanoTime() < deadline) {
-                        Thread.sleep(10);
-                    }
-                    return recordEvent.answer(invocation);
-                })
-                .thenAnswer(recordEvent);
-
-        containerService.processEvent(dieEvent());
-        updaterReport.get().join(TimeUnit.SECONDS.toMillis(5));
-
-        assertThat(updaterReportFailure.get(), is(nullValue()));
-        assertThat(finalizeRequests.size(), is(1));
-        assertThat(exitsInHistory(containerEntity), is(1L));
-    }
-
     private static DockerContainerEvent dieEvent() {
         return DockerContainerEvent.create(DockerContainerEvent.EXIT_STATUS, CONTAINER_ID,
                 new Date(DIE_EVENT_NANOS / 1_000_000L), DIE_EVENT_NANOS, Collections.singletonMap("exitCode", "0"));
@@ -230,23 +186,22 @@ public class DockerMissedExitEventTest {
     }
 
     /**
-     * Stands in for the persistence layer while keeping the real duplicate detection, as
-     * {@code ContainerEventReplayTest} does, and records each new event the way
-     * {@code HibernateContainerEntityService.addContainerEventToHistory} does.
+     * Stands in for the persistence layer, recording an exit the way
+     * {@code HibernateContainerEntityService.addDockerExitEventToHistory} does: not at all if one is recorded.
      */
     private void stubContainerEntityService(final ContainerEntity containerEntity) {
         when(containerEntityService.retrieve(CONTAINER_ID)).thenReturn(containerEntity);
-        when(containerEntityService.addContainerEventToHistory(any(ContainerEvent.class), any(UserI.class)))
-                .thenAnswer(recordEventAnswer(containerEntity));
+        when(containerEntityService.addDockerExitEventToHistory(any(ContainerEvent.class), any(UserI.class)))
+                .thenAnswer(recordExitAnswer(containerEntity));
     }
 
-    private static Answer<ContainerEntity> recordEventAnswer(final ContainerEntity containerEntity) {
+    private static Answer<ContainerEntity> recordExitAnswer(final ContainerEntity containerEntity) {
         return invocation -> {
-            final ContainerEvent event = (ContainerEvent) invocation.getArguments()[0];
-            final ContainerEntityHistory historyItem = ContainerEntityHistory.fromContainerEvent(event, containerEntity);
-            if (containerEntity.isItemInHistory(historyItem)) {
+            if (exitsInHistory(containerEntity) > 0) {
                 return null;
             }
+            final ContainerEvent event = (ContainerEvent) invocation.getArguments()[0];
+            final ContainerEntityHistory historyItem = ContainerEntityHistory.fromContainerEvent(event, containerEntity);
             containerEntity.addToHistory(historyItem);
             containerEntity.setStatus(historyItem.getStatus());
             return containerEntity;
