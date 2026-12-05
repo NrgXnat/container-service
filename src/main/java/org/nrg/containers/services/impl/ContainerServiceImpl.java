@@ -38,6 +38,7 @@ import org.nrg.containers.jms.requests.ContainerFinalizingRequest;
 import org.nrg.containers.jms.requests.ContainerRequest;
 import org.nrg.containers.jms.requests.ContainerStagingRequest;
 import org.nrg.containers.jms.utils.QueueUtils;
+import org.nrg.containers.model.bulklaunch.BulkLaunchId;
 import org.nrg.containers.model.command.auto.Command;
 import org.nrg.containers.model.command.auto.Command.CommandWrapper;
 import org.nrg.containers.model.command.auto.Command.ConfiguredCommand;
@@ -59,6 +60,7 @@ import org.nrg.containers.model.server.docker.Backend;
 import org.nrg.containers.model.xnat.Scan;
 import org.nrg.containers.model.xnat.XnatModelObject;
 import org.nrg.containers.rest.ContainerLogPollResponse;
+import org.nrg.containers.services.BulkLaunchService;
 import org.nrg.containers.services.CommandResolutionService;
 import org.nrg.containers.services.CommandService;
 import org.nrg.containers.services.ContainerEntityService;
@@ -137,7 +139,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Random;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.ExecutorService;
@@ -2494,11 +2495,31 @@ public class ContainerServiceImpl implements ContainerService {
         if (failures > 0) {
             log.error("Bulk launch had {} failures out of {} targets. BulkLaunchId: {}", failures, targets.size(), bulkLaunchId);
         }
+        // Without a project, each target's launch looks for an orchestration in the target's own project, so this
+        // batch's number of steps isn't known here, and its progress counts its workflows instead
+        if (StringUtils.isNotBlank(project)) {
+            recordBulkLaunch(bulkLaunchId, userI, targets.size() - failures, steps);
+        }
         return reportBuilder.build();
     }
 
+    /**
+     * Records the batch's size before the launch is answered. The batch's progress is built from its workflows, which
+     * are saved as each target's launch runs, so without the size it counts only the workflows saved so far.
+     */
+    private void recordBulkLaunch(final String bulkLaunchId, final UserI userI, final int queued, final int steps) {
+        if (queued == 0) {
+            return;
+        }
+        try {
+            XDAT.getContextService().getBean(BulkLaunchService.class).recordSize(bulkLaunchId, userI, queued, steps);
+        } catch (Exception e) {
+            log.warn("Unable to record the size of bulk launch {}. Its progress will count only the workflows saved so far.", bulkLaunchId, e);
+        }
+    }
+
     private String generateBulkLaunchId(final UserI userI) {
-        return "bulk-" + userI.getLogin() + System.currentTimeMillis() + new Random().nextInt(1000);
+        return BulkLaunchId.create(userI);
     }
 
     @SuppressWarnings("SameParameterValue")

@@ -30,14 +30,11 @@ var XNAT = getObject(XNAT || {});
     XNAT.plugin.containerService.buildStatusDisplay = function(detailsTag, total, steps, itemIds, workflowsOrganizedByElements) {
         const workflowStatusTable = 'workflowStatusTable';
          const $detailsDiv = $(detailsTag);
-        //Clear existing table
-        var t = document.getElementById(workflowStatusTable);
-        if (t) {
-           t.remove();
-        }
+        // Clear this batch's table; another batch's details can hold one too
+        $detailsDiv.find('table.' + workflowStatusTable).remove();
 
          const table = document.createElement('table');
-         table.setAttribute('id', workflowStatusTable);
+         table.className = workflowStatusTable;
          const thead = table.createTHead();
          const tbody = table.createTBody();
          var headerRow = document.createElement('tr');
@@ -89,6 +86,11 @@ var XNAT = getObject(XNAT || {});
          $detailsDiv.append(table);
      }
 
+    // A batch's targets can be several scans of one session, so a row is the item and, for a scan, the scan
+    XNAT.plugin.containerService.activityRowKey = function(workflow) {
+        return workflow['scanId'] ? workflow['itemId'] + ' ' + workflow['scanId'] : workflow['itemId'];
+    }
+
     XNAT.plugin.containerService.renderOrchestrationActivity = function(itemIds, workflows, detailsTag, total, steps) {
             let workflowsOrganizedByElements = [];
             for (let i = 0; i < itemIds.length; i++) {
@@ -100,18 +102,19 @@ var XNAT = getObject(XNAT || {});
 
             if (workflows) {
                 $.each(workflows, function(k, v) {
-                    let index = itemIds.indexOf(v['itemId']);
+                    let index = itemIds.indexOf(XNAT.plugin.containerService.activityRowKey(v));
+                    // The row shows the item; a scan's row shows its session
+                    workflowsOrganizedByElements[index].itemId = v['itemId'];
                     let icon = '';
+                    let clazz = 'info';
                     if (v['status'].toLowerCase().includes('failed')) {
-                        icon = '<i class="fa-regular fa-circle-xmark"></i>';
+                        icon = '<i class="fa fa-times-circle-o" style="margin-left:3px"></i>';
                         clazz = 'error';
                     } else if (v['status'].toLowerCase() === 'complete') {
-                        icon = '<i class="fa-regular fa-square-check"></i>';
+                        icon = '<i class="fa fa-check-square-o" style="margin-left:3px"></i>';
                         clazz = 'success';
                     } else if (v['status'].toLowerCase() === 'running') {
-                        icon = '<i class="fa-solid fa-person-running"></i>';
-                    } else {
-                        clazz = 'info';
+                        icon = '<i class="fa fa-cog fa-spin" style="margin-left:3px"></i>';
                     }
                     let currentStepId = v['currentStepId'];
                     if (currentStepId === null && steps === 1) {
@@ -165,8 +168,9 @@ var XNAT = getObject(XNAT || {});
         let itemIds = [];
         if (workflows) {
              $.each(workflows, function(k, v) {
-                if (itemIds.indexOf(v['itemId']) === -1 ) {
-                   itemIds.push(v['itemId'])
+                const rowKey = XNAT.plugin.containerService.activityRowKey(v);
+                if (itemIds.indexOf(rowKey) === -1 ) {
+                   itemIds.push(rowKey)
                 }
                 if (v['status'] === 'Complete') {
                    ++workflowCount;
@@ -177,7 +181,8 @@ var XNAT = getObject(XNAT || {});
         const successCount = payload['successCount'];
         const failureCount = payload['failureCount'];
         const totalJobs = total*steps;
-        let percentComplete = (workflowCount / totalJobs) * 100;
+        // A batch without a recorded size has a total of 0 until its first workflow is saved
+        let percentComplete = totalJobs > 0 ? (workflowCount / totalJobs) * 100 : 0;
         percentComplete = Math.round((percentComplete + Number.EPSILON) * 100) / 100;
         XNAT.plugin.containerService.setPercentText($itemDivPercent, $titlePercent, percentComplete);
 
