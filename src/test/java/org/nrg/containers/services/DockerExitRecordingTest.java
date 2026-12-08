@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -38,8 +39,11 @@ import static org.junit.Assert.fail;
 /**
  * A Docker container's exit can be reported twice, by its "die" event and by the status updater, and each report
  * can be consumed on a different node. {@code addDockerExitEventToHistory} records only the first, by checking and
- * inserting under a lock on the container's row. Each transaction here stands in for a node: they share nothing
- * but the database. Not {@code @Transactional}: the transactions have to commit for the others to see them.
+ * inserting under a lock on the container's row. Each transaction here stands in for a node. They aren't separate
+ * nodes: they share this JVM, including the per-container {@code containerEventLocks} in
+ * {@code addContainerHistoryItem}. In the concurrency test the first transaction releases that lock before the
+ * second one starts, so the row lock is the only thing the second can wait on. Not {@code @Transactional}: the
+ * transactions have to commit for the others to see them.
  */
 @RunWith(SpringJUnit4ClassRunner.class)
 @ContextConfiguration(classes = ContainerEntityTestConfig.class)
@@ -118,6 +122,34 @@ public class DockerExitRecordingTest {
         assertThat(exitsRecorded(containerId), is(1L));
     }
 
+    /**
+     * A transaction that loaded the container and its history before another one recorded the exit still sees that
+     * exit. The locked load hands back the copy already in the session, as it was when it was loaded, so the check
+     * has to ask the database.
+     */
+    @Test(timeout = 60_000)
+    public void anExitRecordedAfterThisTransactionLoadedTheContainerIsSeen() {
+        final String containerId = runningContainer("loaded-first");
+
+        final ContainerEntity second = transactionTemplate.execute(status -> {
+            assertThat(exitsIn(containerEntityService.retrieve(containerId)), is(0L));
+            assertThat(inAnotherTransaction(() -> containerEntityService.addDockerExitEventToHistory(dieEvent(containerId), user)),
+                       is(notNullValue()));
+            return containerEntityService.addDockerExitEventToHistory(exitReportedByTheUpdater(containerId), user);
+        });
+
+        assertThat(second, is(nullValue()));
+        assertThat(exitsRecorded(containerId), is(1L));
+    }
+
+    private <T> T inAnotherTransaction(final Callable<T> work) {
+        try {
+            return executor.submit(work).get(10, SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private String runningContainer(final String containerId) {
         final ContainerEntity entity = transactionTemplate.execute(status -> containerEntityService.create(
                 ContainerEntity.fromPojo(Container.builder()
@@ -135,9 +167,13 @@ public class DockerExitRecordingTest {
     }
 
     private long exitsRecorded(final String containerId) {
-        return transactionTemplate.execute(status -> containerEntityService.retrieve(containerId).getHistory().stream()
+        return transactionTemplate.execute(status -> exitsIn(containerEntityService.retrieve(containerId)));
+    }
+
+    private static long exitsIn(final ContainerEntity containerEntity) {
+        return containerEntity.getHistory().stream()
                 .filter(history -> DockerContainerEvent.EXIT_STATUS.equals(history.getStatus()))
-                .count());
+                .count();
     }
 
     private void awaitATransactionWaitingForALock() throws InterruptedException {
