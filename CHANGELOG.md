@@ -34,6 +34,7 @@
       CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_xhbm_container_mount_files_entity_container_entity_mount ON xhbm_container_mount_files_entity (container_entity_mount);
       ```
       An interrupted `CONCURRENTLY` build leaves an invalid index behind, which `IF NOT EXISTS` then skips and queries don't use. `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;` lists any; drop each with `DROP INDEX CONCURRENTLY` and run its statement again.
+* [#35](https://github.com/NrgXnat/container-service/pull/35): On the Kubernetes backend, the connection check no longer downloads every pod in XNAT's namespace. The status updater runs it every 10 seconds, and during a large batch launch the namespace can hold thousands of pods, which each check fetched and then threw away. It now asks for one.
 
 ## 3.9.0
 
