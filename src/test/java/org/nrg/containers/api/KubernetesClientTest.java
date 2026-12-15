@@ -1,9 +1,12 @@
 package org.nrg.containers.api;
 
+import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.models.V1Affinity;
 import io.kubernetes.client.openapi.models.V1NodeSelectorRequirement;
 import io.kubernetes.client.openapi.models.V1Toleration;
+import io.kubernetes.client.util.KubeConfig;
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
@@ -12,8 +15,11 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import org.junit.Test;
+import org.mockito.MockedStatic;
 import org.nrg.containers.model.server.docker.DockerServerBase.KubernetesToleration;
+import org.nrg.containers.utils.KubernetesConfiguration;
 
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -24,7 +30,8 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.Matchers.hasSize;
-import static org.junit.Assert.assertThat;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.mockito.Mockito.mockStatic;
 
 @Slf4j
 public class KubernetesClientTest {
@@ -125,6 +132,59 @@ public class KubernetesClientTest {
         assertThat(logged, not(containsString("service-account-token")));
         assertThat(logged, not(containsString("alias-token-secret")));
         assertThat(logged, not(containsString("listed-pod-secret")));
+    }
+
+    @Test
+    public void pingListsOnePod() throws Exception {
+        final KubeConfig kubeConfig = KubeConfig.loadKubeConfig(new StringReader(String.join("\n",
+                "apiVersion: v1",
+                "kind: Config",
+                "current-context: test",
+                "clusters:",
+                "- name: test",
+                "  cluster:",
+                "    server: https://kubernetes.test",
+                "contexts:",
+                "- name: test",
+                "  context:",
+                "    cluster: test",
+                "    user: test",
+                "    namespace: xnat-test",
+                "users:",
+                "- name: test",
+                "  user:",
+                "    token: test-token")));
+        // Keeps the constructor away from the developer's own kubeconfig.
+        final KubernetesClientImpl client;
+        try (MockedStatic<KubernetesConfiguration> configuration = mockStatic(KubernetesConfiguration.class)) {
+            configuration.when(() -> KubernetesConfiguration.loadStandard(true)).thenReturn(kubeConfig);
+            client = new KubernetesClientImpl(null, null);
+        }
+
+        final List<HttpUrl> requested = new ArrayList<>();
+        final ApiClient apiClient = client.getBackendClient();
+        apiClient.setHttpClient(apiClient.getHttpClient().newBuilder()
+                // Records the request and answers it here instead of over the network.
+                .addInterceptor(chain -> {
+                    requested.add(chain.request().url());
+                    return new Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body(ResponseBody.create("{\"apiVersion\":\"v1\",\"kind\":\"PodList\",\"metadata\":{},\"items\":[]}",
+                                                      MediaType.get("application/json")))
+                            .build();
+                })
+                .build());
+
+        assertThat(client.ping(), is("OK"));
+
+        assertThat(requested, hasSize(1));
+        final HttpUrl url = requested.get(0);
+        assertThat(url.encodedPath(), is("/api/v1/namespaces/xnat-test/pods"));
+        assertThat(url.queryParameter("limit"), is("1"));
+        assertThat(url.queryParameter("resourceVersion"), is(nullValue()));
     }
 
 }

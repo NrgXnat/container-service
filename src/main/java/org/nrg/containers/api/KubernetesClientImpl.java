@@ -193,7 +193,9 @@ public class KubernetesClientImpl implements KubernetesClient {
             //  Kubernetes has health checks for the API itself https://kubernetes.io/docs/reference/using-api/health-checks/
             //  but currently the API client cannot get at them.
             //  See https://github.com/kubernetes-client/java/issues/2189
-            coreApi.listNamespacedPod(namespace, null, null, null, null, null, null, null, null, null, null);
+            // Ask for one pod, since the namespace can hold thousands and we only need the call to succeed.
+            // Leave resourceVersion unset: with "0" the API server may answer from its cache and ignore the limit.
+            coreApi.listNamespacedPod(namespace, null, null, null, null, null, /* limit */ 1, null, null, null, null);
             // if we get here everything is good
         } catch (ApiException e) {
             log.trace("Ping failed: message \"{}\" code {} body \"{}\"", e.getMessage(), e.getCode(), e.getResponseBody());

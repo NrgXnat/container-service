@@ -3,6 +3,7 @@ package org.nrg.containers.daos;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.hibernate.Hibernate;
+import org.hibernate.LockMode;
 import org.hibernate.criterion.Criterion;
 import org.hibernate.criterion.MatchMode;
 import org.hibernate.criterion.Order;
@@ -69,6 +70,37 @@ public class ContainerEntityRepository extends AbstractHibernateDAO<ContainerEnt
                 .uniqueResult();
         initialize(containerEntity);
         return containerEntity;
+    }
+
+    /**
+     * Retrieves the container with this Docker container id and locks its row ({@code SELECT ... FOR UPDATE}) until
+     * the current transaction ends. Another transaction asking for the same lock waits until then. If this
+     * transaction already loaded the container, Hibernate returns that copy without reading it again, so it can miss
+     * what another transaction committed before the lock was granted. Read anything that has to be current with a
+     * query, as {@link #hasRecordedDockerExit(long)} does.
+     */
+    @Nullable
+    public ContainerEntity retrieveByContainerIdForUpdate(final @Nonnull String containerId) {
+        final ContainerEntity containerEntity = getSession()
+                .createQuery("select c from ContainerEntity as c where c.containerId = :containerId", ContainerEntity.class)
+                .setParameter("containerId", containerId)
+                .setLockMode("c", LockMode.PESSIMISTIC_WRITE)
+                .uniqueResult();
+        initialize(containerEntity);
+        return containerEntity;
+    }
+
+    /**
+     * Whether a Docker exit is recorded for this container, read from the database rather than from a container
+     * already loaded in this session.
+     */
+    public boolean hasRecordedDockerExit(final long containerEntityId) {
+        return getSession()
+                .createQuery("select count(h) from ContainerEntityHistory as h where h.containerEntity.id = :id " +
+                             "and h.entityType = 'event' and h.status = :status", Long.class)
+                .setParameter("id", containerEntityId)
+                .setParameter("status", DockerContainerEvent.EXIT_STATUS)
+                .uniqueResult() > 0;
     }
 
     @Nullable
