@@ -156,7 +156,8 @@ var XNAT = getObject(XNAT || {});
             $progDiv = $detailsDiv.find('div.' + targetClass);
         }
         if (total === -1) {
-            return [null, lastProgressIdx];
+            // Looking up the batch's workflows failed. Keep polling, since the next lookup may work
+            return {succeeded: null, lastProgressIdx: lastProgressIdx};
         }
 
         let steps = 1;
