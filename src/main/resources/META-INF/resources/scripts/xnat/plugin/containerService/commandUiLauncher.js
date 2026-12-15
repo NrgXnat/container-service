@@ -1066,7 +1066,8 @@ var XNAT = getObject(XNAT || {});
 
                                             XNAT.app.activityTab.start(data['pipeline-name'] + ' batch: ' +
                                                 '<span class="percentComplete">0</span>% complete',
-                                                bulkLaunchId, 'XNAT.plugin.containerService.updateBulkLaunchProgress', 10000);
+                                                bulkLaunchId, 'XNAT.plugin.containerService.updateBulkLaunchProgress', 10000,
+                                                '/xapi/containers/bulk-launches/' + encodeURIComponent(bulkLaunchId));
 
                                         } else {
                                             xmodal.loading.close();
