@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.0.1
+
+### Bugfixes
+* [#36](https://github.com/NrgXnat/container-service/pull/36): The Activity tab no longer marks a batch launch failed when its progress can't be read. When the query for a batch's workflows failed, for example during a brief database outage, the tab stopped tracking the batch and showed it as failed, even if its containers were still running. It now keeps checking, and shows the batch's progress again once it can be read.
+
 ## 4.0.0
 
 ### Compatibility
