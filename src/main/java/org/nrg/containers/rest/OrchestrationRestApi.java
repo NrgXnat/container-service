@@ -23,7 +23,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.nrg.xapi.rest.AuthDelegate;
-import org.nrg.containers.security.ContainerControlUserAuthorization;
+import org.nrg.containers.security.ContainerManagerUserAuthorization;
 
 import java.security.InvalidParameterException;
 import java.util.List;
@@ -46,7 +46,7 @@ public class OrchestrationRestApi extends AbstractXapiRestController {
         this.orchestrationService = orchestrationService;
     }
 
-    @AuthDelegate(ContainerControlUserAuthorization.class)
+    @AuthDelegate(ContainerManagerUserAuthorization.class)
     @XapiRequestMapping(method = POST, restrictTo = Authorizer, consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     @ApiOperation(value = "Create or update orchestration")
     public ResponseEntity<Orchestration> setupOrchestration(final @RequestBody Orchestration orchestration)
@@ -54,7 +54,7 @@ public class OrchestrationRestApi extends AbstractXapiRestController {
         return new ResponseEntity<>(orchestrationService.createOrUpdate(orchestration), HttpStatus.OK);
     }
 
-    @AuthDelegate(ContainerControlUserAuthorization.class)
+    @AuthDelegate(ContainerManagerUserAuthorization.class)
     @XapiRequestMapping(method = GET, restrictTo = Authorizer, produces = MediaType.APPLICATION_JSON_VALUE)
     @ApiOperation(value = "Get orchestrations")
     public ResponseEntity<List<Orchestration>> getOrchestrations() {
@@ -87,7 +87,7 @@ public class OrchestrationRestApi extends AbstractXapiRestController {
         return new ResponseEntity<>(HttpStatus.OK);
     }
 
-    @AuthDelegate(ContainerControlUserAuthorization.class)
+    @AuthDelegate(ContainerManagerUserAuthorization.class)
     @XapiRequestMapping(value = "/{id}", method = DELETE, restrictTo = Authorizer)
     @ApiOperation(value = "Delete orchestration")
     public ResponseEntity<Void> deleteOrchestration(@PathVariable final long id) {
@@ -95,7 +95,7 @@ public class OrchestrationRestApi extends AbstractXapiRestController {
         return new ResponseEntity<>(HttpStatus.OK);
     }
 
-    @AuthDelegate(ContainerControlUserAuthorization.class)
+    @AuthDelegate(ContainerManagerUserAuthorization.class)
     @XapiRequestMapping(value = "/{id}/enabled/{enabled}", method = PUT, restrictTo = Authorizer)
     @ApiOperation(value = "Enable or disable orchestration")
     public ResponseEntity<Void> enableOrDisableOrchestration(@PathVariable final long id,

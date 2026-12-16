@@ -38,6 +38,7 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
         commandList,
         wrapperList,
         projectCommandOptions = {},
+        isContainerManager = false,
         errorHandler;
 
     var projectDataTypeSingularName = XNAT.app.displayNames.singular.project;
@@ -677,7 +678,10 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
         function handleCommand(command, wrapper) {
             projCommandConfigManager.getEnabledStatus(command,wrapper).done(function(data){
                 var enabled = data['enabled-for-project'];
-                if (data['enabled-for-site']) {
+                // a private command is listed once it is enabled for this project. A Container Manager sees it
+                // before that, and is the one who enables it.
+                var listed = enabled || command.visibility !== 'private' || isContainerManager;
+                if (data['enabled-for-site'] && listed) {
                         wrapperList[wrapper.id] = {
                             id: wrapper.id,
                             description: wrapper.description,
@@ -711,23 +715,24 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
   projCommandConfigManager.getAll().done(function(data) {
             commandList = data;
 
-            if (commandList.length) {
-                commandList.forEach(function(command){
-                    if (command.xnat) { // if an xnat wrapper has been defined for this command...
-                        for (var k = 0, l = command.xnat.length; k < l; k++) {
-                            handleCommand(command, command.xnat[k]);
-                        }
-                    }
-                });
-            } else {
-                showNoCommandExists();
-            }
-
-            // once command list is known, initialize automation and orchestration panels
-            // initialize automation table
+            // the user's roles decide which commands are listed, so read them before building the rows.
+            // once the command list is known, initialize the automation and orchestration panels
             XNAT.xhr.getJSON({
                 url: restUrl('/xapi/users/' + PAGE.username + '/roles'),
                 success: function (userRoles) {
+                    isContainerManager = (userRoles.indexOf('ContainerManager') >= 0);
+                    if (commandList.length) {
+                        commandList.forEach(function(command){
+                            if (command.xnat) { // if an xnat wrapper has been defined for this command...
+                                for (var k = 0, l = command.xnat.length; k < l; k++) {
+                                    handleCommand(command, command.xnat[k]);
+                                }
+                            }
+                        });
+                    } else {
+                        showNoCommandExists();
+                    }
+
                     XNAT.plugin.containerService.isAdmin = (userRoles.indexOf('Administrator') >= 0);
                     XNAT.plugin.containerService.commandAutomation.init();
                     projCommandOrchestrationManager.init();
