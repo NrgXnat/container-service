@@ -811,6 +811,39 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
             .th('<b>Commands</b>')
             .th({ width: 91, html: '<b>Selected</b>' });
 
+        // by orchestration id, the commands that selecting the orchestration will enable for the project
+        let wrapperIdsToEnable = {};
+
+        // an element whose content is set as text, since command and orchestration names are user input
+        function textEl(tag, text, opts) {
+            const el = spawn(tag, opts || {});
+            el.textContent = text;
+            return el;
+        }
+
+        function commandLabel(wid) {
+            return projectCommandOptions[wid] ? projectCommandOptions[wid].label : 'Command ' + wid;
+        }
+
+        function commandCount(n) {
+            return n + (n === 1 ? ' command' : ' commands');
+        }
+
+        function commandsCell(o) {
+            const toEnable = wrapperIdsToEnable[o.id] || [];
+            const cell = [];
+            o.wrapperIds.forEach(function (wid, i) {
+                if (i > 0) cell.push(', ');
+                cell.push(textEl('span', commandLabel(wid)));
+                if (toEnable.indexOf(wid) >= 0) {
+                    cell.push(textEl('span.orchestration-command-not-enabled', ' (not enabled yet)', {
+                        style: { color: '#808080', fontSize: '11px' }
+                    }));
+                }
+            });
+            return cell;
+        }
+
         function radioBtn(checked, o) {
             if (o && !o.enabled) {
                 return spawn('div.center', [disabledSpan()]);
@@ -824,15 +857,60 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                 onchange: function () {
                     let radio = $(this);
                     if (o) {
-                        XNAT.xhr.put({
-                            url: rootUrl('/xapi/orchestration/project/' + projectId + '?orchestrationId=' + o.id),
-                            success: function () {
-                                XNAT.ui.banner.top(1000, 'Orchestration <b>' + o.name + '</b> added', 'success');
-                                projCommandConfigManager.refreshTable();
-                            },
-                            fail: function (e) {
-                                errorHandler(e);
-                                radio.prop('checked', false);
+                        const toEnable = wrapperIdsToEnable[o.id] || [];
+                        const selectOrchestration = function () {
+                            XNAT.xhr.put({
+                                url: rootUrl('/xapi/orchestration/project/' + projectId + '?orchestrationId=' + o.id),
+                                success: function () {
+                                    XNAT.ui.banner.top(2000, 'Orchestration <b>' + escapeHtml(o.name) + '</b> added' +
+                                        (toEnable.length ? ', and ' + commandCount(toEnable.length) + ' enabled' : ''),
+                                        'success');
+                                    // the Configure Commands table rebuilds the orchestration table when it reloads
+                                    projCommandConfigManager.refreshTable();
+                                },
+                                fail: function (e) {
+                                    errorHandler(e);
+                                    projCommandOrchestrationManager.init();
+                                }
+                            });
+                        };
+                        if (!toEnable.length) {
+                            selectOrchestration();
+                            return;
+                        }
+                        let confirmed = false;
+                        XNAT.dialog.open({
+                            width: 500,
+                            title: 'Select orchestration',
+                            content: spawn('div', [
+                                spawn('p', { html: 'Selecting <b>' + escapeHtml(o.name) + '</b> enables ' +
+                                    commandCount(toEnable.length) + ' for this ' +
+                                    projectDataTypeSingularName.toLowerCase() + ':' }),
+                                spawn('ul', { style: { marginLeft: '20px', listStyle: 'disc' } },
+                                    toEnable.map(function (wid) {
+                                        return textEl('li', commandLabel(wid));
+                                    }))
+                            ]),
+                            buttons: [
+                                {
+                                    label: 'Enable and select',
+                                    isDefault: true,
+                                    close: true,
+                                    action: function () {
+                                        confirmed = true;
+                                        selectOrchestration();
+                                    }
+                                },
+                                {
+                                    label: 'Cancel',
+                                    close: true
+                                }
+                            ],
+                            afterClose: function () {
+                                // closed without confirming: put the selection back as it was
+                                if (!confirmed) {
+                                    projCommandOrchestrationManager.init();
+                                }
                             }
                         });
                     } else {
@@ -861,20 +939,21 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                     .td({className: 'name', html: 'No orchestration', colSpan: 2})
                     .td([ spawn('div',[radioBtn(!data.selectedOrchestrationId, null)]) ])
 
+                wrapperIdsToEnable = data.wrapperIdsToEnable || {};
+
                 if (!data.availableOrchestrations.length) {
                     coTable.tr()
                         .td({ colSpan: 3, html: 'No orchestrations are available to this ' +
                             projectDataTypeSingularName.toLowerCase() + ' yet. If your site has orchestrations ' +
-                            'set up, enable each of an orchestration\'s commands under Configure Commands to list ' +
-                            'it here.' })
+                            'set up, the ones not listed here include a protected or private command. ' +
+                            'A Container Manager can enable that command for this ' +
+                            projectDataTypeSingularName.toLowerCase() + '.' })
                 }
 
                 data.availableOrchestrations.forEach(function(o) {
                     coTable.tr()
-                        .td(o.name)
-                        .td($.map(o.wrapperIds, function(wid) {
-                            return projectCommandOptions[wid].label;
-                        }).join(', '))
+                        .td([ textEl('span', o.name) ])
+                        .td(commandsCell(o))
                         .td([ spawn('div',[radioBtn(data.selectedOrchestrationId === o.id, o)]) ])
                 })
             },

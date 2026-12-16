@@ -60,7 +60,7 @@ projectCommandOrchestrationPanel:
         projectCommandOrchestrationNote:
             tag: div.message
             contents:
-                "Enable command orchestration for this project. Currently, only one orchestration per project is supported because orchestration occurs automatically anytime the initiating command is run. An orchestration is listed here only after every command in it is enabled under Configure Commands."
+                "Enable command orchestration for this project. Currently, only one orchestration per project is supported because orchestration occurs automatically anytime the initiating command is run. Selecting an orchestration enables its commands for this project. An orchestration that includes a protected or private command is listed here once a Container Manager has enabled that command for this project."
         projectCommandOrchestrationTable:
             tag: div#command-orchestration
             contents: Loading...
