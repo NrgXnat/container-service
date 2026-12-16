@@ -2,7 +2,7 @@
 
 [XNAT](https://www.xnat.org/) plugin for controlling containers (primarily [Docker](https://www.docker.com/) containers).
 
-To use it, you will need XNAT 1.10.1 or later, running on Java 21. Sites on XNAT 1.9 should stay on Container Service 3.8.x; see the [compatibility matrix](https://wiki.xnat.org/container-service/container-service-compatibility-matrix) for which version to use with older XNATs. Get the `container-service-<version>-fat.jar` (through one of the methods below) and put it into your `${xnat.home}/plugins` directory. Restart Tomcat and you are ready to run containers. See the [guide to getting started](https://wiki.xnat.org/container-service/getting-started).
+To use it, you will need XNAT 1.11.0 or later, running on Java 21. Sites on XNAT 1.10 should stay on Container Service 3.9.x; see the [compatibility matrix](https://wiki.xnat.org/container-service/container-service-compatibility-matrix) for which version to use with older XNATs. Get the `container-service-<version>-fat.jar` (through one of the methods below) and put it into your `${xnat.home}/plugins` directory. Restart Tomcat and you are ready to run containers. See the [guide to getting started](https://wiki.xnat.org/container-service/getting-started).
 
 Full documentation is on the [XNAT wiki](https://wiki.xnat.org/container-service). Changes in each release are listed in [CHANGELOG.md](CHANGELOG.md).
 
