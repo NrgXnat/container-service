@@ -34,7 +34,7 @@ In order to synchronize your Docker VM clock, you may need to initially run the 
 ```
 [container-service]$ docker run --rm --privileged alpine:latest hwclock -s && ./gradlew clean integrationTest
 ```
-We do not have any tests that can integrate with a running XNAT. All of the tests in this library use bespoke databases and mocked interfaces any time the code intends to communicate with XNAT. We welcome your contributions!
+The tests in this repository don't run against a real XNAT: they use a throwaway PostgreSQL database and mock XNAT's services. Tests that run Container Service in a running XNAT are in [xnat-rest-tests](https://github.com/NrgXnat/xnat-rest-tests). We welcome your contributions!
 
 ## Make a Pull Request
 If you want to contribute code, we will be very happy to have it.
