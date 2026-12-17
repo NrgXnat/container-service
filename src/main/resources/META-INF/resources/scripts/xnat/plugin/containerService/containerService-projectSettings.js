@@ -827,13 +827,14 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
             return projectCommandOptions[wid] ? projectCommandOptions[wid].label : 'Command ' + wid;
         }
 
-        // a private command the project doesn't have isn't listed on Configure Commands, so it isn't named here
-        function isHiddenPrivate(wid) {
-            return !!wrapperList[wid] && wrapperList[wid].visibility === 'private' && !wrapperList[wid].enabled;
+        // Configure Commands doesn't list every command for every user: a private command enabled in none of the
+        // user's projects is left out, for one. A command that isn't listed there isn't named here.
+        function isHidden(wid) {
+            return !wrapperList[wid];
         }
 
         function restrictedLabel(wid) {
-            return isHiddenPrivate(wid) ? 'a private command' : commandLabel(wid);
+            return isHidden(wid) ? 'a restricted command' : commandLabel(wid);
         }
 
         function listInWords(items) {
@@ -853,9 +854,9 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                 if (i > 0) cell.push(', ');
                 if (needManager.indexOf(wid) >= 0) {
                     cell.push(textEl('span', restrictedLabel(wid)));
-                    if (!isHiddenPrivate(wid)) {
+                    if (!isHidden(wid)) {
                         cell.push(textEl('span.orchestration-command-restricted',
-                            ' (' + ((wrapperList[wid] || {}).visibility || 'restricted') + ')', {
+                            ' (' + (wrapperList[wid].visibility || 'restricted') + ')', {
                             style: { color: '#808080', fontSize: '11px' }
                         }));
                     }
