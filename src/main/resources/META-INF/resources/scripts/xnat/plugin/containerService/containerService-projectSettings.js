@@ -863,7 +863,7 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                 }
                 cell.push(textEl('span', commandLabel(wid)));
                 if (toEnable.indexOf(wid) >= 0) {
-                    cell.push(textEl('span.orchestration-command-not-enabled', ' (not enabled yet)', {
+                    cell.push(textEl('span.orchestration-command-not-enabled', ' (not enabled)', {
                         style: { color: '#808080', fontSize: '11px' }
                     }));
                 }
