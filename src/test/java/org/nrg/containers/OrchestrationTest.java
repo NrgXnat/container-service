@@ -79,26 +79,29 @@ public class OrchestrationTest {
 
     @Test
     @DirtiesContext
-    public void testProtectedCommandKeepsOrchestrationFromProjectOwner() throws Exception {
-        assertRestrictedCommandKeepsOrchestrationFromProjectOwner(CommandVisibility.PROTECTED_CONTAINER);
+    public void testProtectedCommandMakesOrchestrationUnavailableToProjectOwner() throws Exception {
+        assertRestrictedCommandMakesOrchestrationUnavailableToProjectOwner(CommandVisibility.PROTECTED_CONTAINER);
     }
 
     @Test
     @DirtiesContext
-    public void testPrivateCommandKeepsOrchestrationFromProjectOwner() throws Exception {
-        assertRestrictedCommandKeepsOrchestrationFromProjectOwner(CommandVisibility.PRIVATE_CONTAINER);
+    public void testPrivateCommandMakesOrchestrationUnavailableToProjectOwner() throws Exception {
+        assertRestrictedCommandMakesOrchestrationUnavailableToProjectOwner(CommandVisibility.PRIVATE_CONTAINER);
     }
 
-    private void assertRestrictedCommandKeepsOrchestrationFromProjectOwner(CommandVisibility visibility) throws Exception {
+    private void assertRestrictedCommandMakesOrchestrationUnavailableToProjectOwner(CommandVisibility visibility) throws Exception {
         Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
         long restrictedWrapperId = o.getWrapperIds().get(1);
         long publicWrapperId = o.getWrapperIds().get(0);
         setVisibility(restrictedWrapperId, visibility);
 
-        //Not listed for a project owner, and the owner can't select it
+        //Listed as unavailable for a project owner, naming the command a Container Manager has to enable,
+        //and the owner can't select it
         OrchestrationProject op = orchestrationService.getAvailableForProject(PROJECT, false);
         assertThat(op.getAvailableOrchestrations(), hasSize(0));
         assertThat(op.getWrapperIdsToEnable().isEmpty(), is(true));
+        assertThat(op.getUnavailableOrchestrations(), contains(o));
+        assertThat(op.getWrapperIdsNeedingContainerManager().get(o.getId()), contains(restrictedWrapperId));
         try {
             orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
             fail("A project owner selected an orchestration with a " + visibility.getVisibilityType() + " command");
@@ -109,9 +112,10 @@ public class OrchestrationTest {
         assertThat(commandService.isEnabledForProject(PROJECT, restrictedWrapperId), is(false));
         assertThat(commandService.isEnabledForProject(PROJECT, publicWrapperId), is(false));
 
-        //Listed for a Container Manager, who may enable any command
+        //Available to a Container Manager, who may enable any command
         op = orchestrationService.getAvailableForProject(PROJECT, true);
         assertThat(op.getAvailableOrchestrations(), hasSize(1));
+        assertThat(op.getUnavailableOrchestrations(), hasSize(0));
         assertThat(op.getWrapperIdsToEnable().get(o.getId()), is(o.getWrapperIds()));
 
         //Once a Container Manager has enabled the restricted command for the project, the owner sees the
@@ -119,6 +123,8 @@ public class OrchestrationTest {
         commandService.enableForProject(PROJECT, restrictedWrapperId, user.getUsername(), "test");
         op = orchestrationService.getAvailableForProject(PROJECT, false);
         assertThat(op.getAvailableOrchestrations(), hasSize(1));
+        assertThat(op.getUnavailableOrchestrations(), hasSize(0));
+        assertThat(op.getWrapperIdsNeedingContainerManager().isEmpty(), is(true));
         assertThat(op.getWrapperIdsToEnable().get(o.getId()), contains(publicWrapperId));
 
         orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);

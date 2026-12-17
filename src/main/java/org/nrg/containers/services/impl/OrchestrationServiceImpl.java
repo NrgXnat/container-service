@@ -104,10 +104,19 @@ public class OrchestrationServiceImpl implements OrchestrationService {
         OrchestrationProject orchestrationProject =  orchestrationEntityService.getAvailableForProject(project);
         List<Orchestration> available = new ArrayList<>();
         Map<Long, List<Long>> wrapperIdsToEnable = new HashMap<>();
+        List<Orchestration> unavailable = new ArrayList<>();
+        Map<Long, List<Long>> wrapperIdsNeedingContainerManager = new HashMap<>();
         for (Orchestration orch : orchestrationProject.getAvailableOrchestrations()) {
             List<Long> notEnabled = wrapperIdsNotEnabledForProject(project, orch);
-            if (!containerManager && !notEnabled.stream().allMatch(this::projectOwnerMayEnable)) {
-                continue;
+            if (!containerManager) {
+                List<Long> needContainerManager = notEnabled.stream()
+                        .filter(w -> !projectOwnerMayEnable(w))
+                        .collect(Collectors.toList());
+                if (!needContainerManager.isEmpty()) {
+                    unavailable.add(orch);
+                    wrapperIdsNeedingContainerManager.put(orch.getId(), needContainerManager);
+                    continue;
+                }
             }
             available.add(orch);
             if (!notEnabled.isEmpty()) {
@@ -120,6 +129,8 @@ public class OrchestrationServiceImpl implements OrchestrationService {
         }
         OrchestrationProject result = new OrchestrationProject(available, selectedOrchestrationId);
         result.setWrapperIdsToEnable(wrapperIdsToEnable);
+        result.setUnavailableOrchestrations(unavailable);
+        result.setWrapperIdsNeedingContainerManager(wrapperIdsNeedingContainerManager);
         return result;
     }
 

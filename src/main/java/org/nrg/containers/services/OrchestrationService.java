@@ -28,9 +28,10 @@ public interface OrchestrationService {
     List<Orchestration> getAllPojos();
 
     /**
-     * The orchestrations a project can select. An orchestration is listed when each of its commands is
-     * either enabled for the project already or one that a project owner may enable, which is a public command.
-     * A Container Manager may enable any command, so every orchestration is listed for one.
+     * The orchestrations for a project. An orchestration is available, so it can be selected, when each of its
+     * commands is either enabled for the project already or one that a project owner may enable, which is a
+     * public command. The rest are returned as unavailable, with the commands a Container Manager has to enable.
+     * A Container Manager may enable any command, so every orchestration is available to one.
      *
      * @param project The project
      * @param containerManager Whether the user asking is a Container Manager

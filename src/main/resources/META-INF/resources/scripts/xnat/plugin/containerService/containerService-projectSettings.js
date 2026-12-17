@@ -813,6 +813,8 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
 
         // by orchestration id, the commands that selecting the orchestration will enable for the project
         let wrapperIdsToEnable = {};
+        // by orchestration id, the commands a Container Manager has to enable before the orchestration can be selected
+        let wrapperIdsNeedingContainerManager = {};
 
         // an element whose content is set as text, since command and orchestration names are user input
         function textEl(tag, text, opts) {
@@ -825,15 +827,40 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
             return projectCommandOptions[wid] ? projectCommandOptions[wid].label : 'Command ' + wid;
         }
 
+        // a private command the project doesn't have isn't listed on Configure Commands, so it isn't named here
+        function isHiddenPrivate(wid) {
+            return !!wrapperList[wid] && wrapperList[wid].visibility === 'private' && !wrapperList[wid].enabled;
+        }
+
+        function restrictedLabel(wid) {
+            return isHiddenPrivate(wid) ? 'a private command' : commandLabel(wid);
+        }
+
+        function listInWords(items) {
+            if (items.length < 2) return items.join('');
+            return items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1];
+        }
+
         function commandCount(n) {
             return n + (n === 1 ? ' command' : ' commands');
         }
 
         function commandsCell(o) {
             const toEnable = wrapperIdsToEnable[o.id] || [];
+            const needManager = wrapperIdsNeedingContainerManager[o.id] || [];
             const cell = [];
             o.wrapperIds.forEach(function (wid, i) {
                 if (i > 0) cell.push(', ');
+                if (needManager.indexOf(wid) >= 0) {
+                    cell.push(textEl('span', restrictedLabel(wid)));
+                    if (!isHiddenPrivate(wid)) {
+                        cell.push(textEl('span.orchestration-command-restricted',
+                            ' (' + ((wrapperList[wid] || {}).visibility || 'restricted') + ')', {
+                            style: { color: '#808080', fontSize: '11px' }
+                        }));
+                    }
+                    return;
+                }
                 cell.push(textEl('span', commandLabel(wid)));
                 if (toEnable.indexOf(wid) >= 0) {
                     cell.push(textEl('span.orchestration-command-not-enabled', ' (not enabled yet)', {
@@ -841,6 +868,14 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                     }));
                 }
             });
+            if (needManager.length) {
+                cell.push(textEl('div.orchestration-unavailable-note',
+                    'Unavailable. Contact a Container Manager to enable ' +
+                    listInWords(needManager.map(restrictedLabel)) + ' for this ' +
+                    projectDataTypeSingularName.toLowerCase() + '.', {
+                    style: { color: '#808080', fontSize: '11px', marginTop: '3px' }
+                }));
+            }
             return cell;
         }
 
@@ -940,14 +975,12 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                     .td([ spawn('div',[radioBtn(!data.selectedOrchestrationId, null)]) ])
 
                 wrapperIdsToEnable = data.wrapperIdsToEnable || {};
+                wrapperIdsNeedingContainerManager = data.wrapperIdsNeedingContainerManager || {};
+                const unavailableOrchestrations = data.unavailableOrchestrations || [];
 
-                if (!data.availableOrchestrations.length) {
+                if (!data.availableOrchestrations.length && !unavailableOrchestrations.length) {
                     coTable.tr()
-                        .td({ colSpan: 3, html: 'No orchestrations are available to this ' +
-                            projectDataTypeSingularName.toLowerCase() + ' yet. If your site has orchestrations ' +
-                            'set up, the ones not listed here include a protected or private command. ' +
-                            'A Container Manager can enable that command for this ' +
-                            projectDataTypeSingularName.toLowerCase() + '.' })
+                        .td({ colSpan: 3, html: 'No orchestrations are set up on this site yet.' })
                 }
 
                 data.availableOrchestrations.forEach(function(o) {
@@ -955,6 +988,15 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                         .td([ textEl('span', o.name) ])
                         .td(commandsCell(o))
                         .td([ spawn('div',[radioBtn(data.selectedOrchestrationId === o.id, o)]) ])
+                })
+
+                unavailableOrchestrations.forEach(function(o) {
+                    coTable.tr({ addClass: 'orchestration-unavailable' })
+                        .td([ textEl('span', o.name) ])
+                        .td(commandsCell(o))
+                        .td([ spawn('div.center', [
+                            spawn('span', { style: { color: '#808080' } }, o.enabled ? 'unavailable' : 'disabled')
+                        ]) ])
                 })
             },
             error: function(xhr) {
