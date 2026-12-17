@@ -3,6 +3,8 @@ package org.nrg.containers.services.impl;
 import lombok.extern.slf4j.Slf4j;
 import org.hibernate.Hibernate;
 import org.nrg.containers.model.command.auto.Command;
+import org.nrg.containers.exceptions.UnauthorizedException;
+import org.nrg.containers.model.command.entity.CommandVisibility;
 import org.nrg.containers.model.command.entity.CommandWrapperEntity;
 import org.nrg.containers.model.orchestration.auto.Orchestration;
 import org.nrg.containers.model.orchestration.auto.OrchestrationProject;
@@ -20,9 +22,12 @@ import javax.annotation.Nullable;
 import javax.transaction.Transactional;
 import java.security.InvalidParameterException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -95,21 +100,60 @@ public class OrchestrationServiceImpl implements OrchestrationService {
     }
 
     @Override
-    public OrchestrationProject getAvailableForProject(String project) {
+    public OrchestrationProject getAvailableForProject(String project, boolean containerManager) {
         OrchestrationProject orchestrationProject =  orchestrationEntityService.getAvailableForProject(project);
-        List<Orchestration> orchestrations = orchestrationProject.getAvailableOrchestrations();
-        List<Orchestration> orchestrationsWithAllEnabledCommandsForProject = new ArrayList<>();
-        for (Orchestration orch : orchestrations) {
-            boolean allEnabled = orch.getWrapperIds().stream().allMatch(w -> containerConfigService.isEnabledForProject(project, w));
-            if (allEnabled) {
-                orchestrationsWithAllEnabledCommandsForProject.add(orch);
+        List<Orchestration> available = new ArrayList<>();
+        Map<Long, List<Long>> wrapperIdsToEnable = new HashMap<>();
+        List<Orchestration> unavailable = new ArrayList<>();
+        Map<Long, List<Long>> wrapperIdsNeedingContainerManager = new HashMap<>();
+        for (Orchestration orch : orchestrationProject.getAvailableOrchestrations()) {
+            List<Long> notEnabled = wrapperIdsNotEnabledForProject(project, orch);
+            if (!containerManager) {
+                List<Long> needContainerManager = notEnabled.stream()
+                        .filter(w -> !projectOwnerMayEnable(w))
+                        .collect(Collectors.toList());
+                if (!needContainerManager.isEmpty()) {
+                    unavailable.add(orch);
+                    wrapperIdsNeedingContainerManager.put(orch.getId(), needContainerManager);
+                    continue;
+                }
+            }
+            available.add(orch);
+            if (!notEnabled.isEmpty()) {
+                wrapperIdsToEnable.put(orch.getId(), notEnabled);
             }
         }
         Long selectedOrchestrationId = null;
-        if (orchestrationProject.getSelectedOrchestrationId() != null && orchestrationsWithAllEnabledCommandsForProject.stream().anyMatch(o -> o.getId() == orchestrationProject.getSelectedOrchestrationId())) {
+        if (orchestrationProject.getSelectedOrchestrationId() != null && available.stream().anyMatch(o -> o.getId() == orchestrationProject.getSelectedOrchestrationId())) {
             selectedOrchestrationId = orchestrationProject.getSelectedOrchestrationId();
         }
-        return new OrchestrationProject(orchestrationsWithAllEnabledCommandsForProject, selectedOrchestrationId);
+        OrchestrationProject result = new OrchestrationProject(available, selectedOrchestrationId);
+        result.setWrapperIdsToEnable(wrapperIdsToEnable);
+        result.setUnavailableOrchestrations(unavailable);
+        result.setWrapperIdsNeedingContainerManager(wrapperIdsNeedingContainerManager);
+        return result;
+    }
+
+    private List<Long> wrapperIdsNotEnabledForProject(String project, Orchestration orchestration) {
+        return orchestration.getWrapperIds().stream()
+                .filter(w -> !containerConfigService.isEnabledForProject(project, w))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * A project owner may enable a public command that is enabled for the site. Protected and private commands
+     * are enabled for a project by a Container Manager.
+     */
+    private boolean projectOwnerMayEnable(long wrapperId) {
+        if (!containerConfigService.isEnabledForSite(wrapperId)) {
+            return false;
+        }
+        try {
+            CommandVisibility visibility = commandEntityService.getCommandByWrapperId(wrapperId).getVisibilityType();
+            return visibility == null || visibility == CommandVisibility.PUBLIC_CONTAINER;
+        } catch (NotFoundException e) {
+            return false;
+        }
     }
 
     @Override
@@ -119,12 +163,23 @@ public class OrchestrationServiceImpl implements OrchestrationService {
     }
 
     @Override
-    public void setProjectOrchestration(String project, long orchestrationId, UserI user)
-            throws NotFoundException, ContainerConfigService.CommandConfigurationException {
-        List<Long> wrapperIds = orchestrationEntityService.setProjectOrchestration(project, orchestrationId);
-        for (Long wrapperId : wrapperIds) {
+    public void setProjectOrchestration(String project, long orchestrationId, UserI user, boolean containerManager)
+            throws NotFoundException, ContainerConfigService.CommandConfigurationException, UnauthorizedException {
+        Orchestration orchestration = retrieve(orchestrationId);
+        if (!orchestration.isEnabled()) {
+            throw new InvalidParameterException("Orchestration " + orchestration.getName() + " (" +
+                    orchestrationId + ") cannot be added to a project because it is not enabled.");
+        }
+        List<Long> notEnabled = wrapperIdsNotEnabledForProject(project, orchestration);
+        if (!containerManager && !notEnabled.stream().allMatch(this::projectOwnerMayEnable)) {
+            throw new UnauthorizedException("Orchestration " + orchestrationId + " includes a command that a " +
+                    "Container Manager has to enable for this project before the orchestration can be selected.");
+        }
+        // enable the commands first, so a failure leaves the project's selection as it was
+        for (Long wrapperId : notEnabled) {
             containerConfigService.enableForProject(project, wrapperId, user.getUsername(), "Setup orchestration");
         }
+        orchestrationEntityService.setProjectOrchestration(project, orchestrationId);
     }
 
     @Override

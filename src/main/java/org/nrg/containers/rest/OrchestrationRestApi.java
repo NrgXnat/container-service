@@ -3,16 +3,19 @@ package org.nrg.containers.rest;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import lombok.extern.slf4j.Slf4j;
+import org.nrg.containers.exceptions.UnauthorizedException;
 import org.nrg.containers.model.orchestration.auto.Orchestration;
 import org.nrg.containers.model.orchestration.auto.OrchestrationProject;
 import org.nrg.containers.services.ContainerConfigService;
 import org.nrg.containers.services.OrchestrationService;
+import org.nrg.containers.utils.ContainerServicePermissionUtils;
 import org.nrg.framework.annotations.XapiRestController;
 import org.nrg.framework.exceptions.NotFoundException;
 import org.nrg.xapi.rest.AbstractXapiRestController;
 import org.nrg.xapi.rest.Project;
 import org.nrg.xapi.rest.XapiRequestMapping;
 import org.nrg.xdat.security.services.RoleHolder;
+import org.nrg.xft.security.UserI;
 import org.nrg.xdat.security.services.UserManagementServiceI;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -61,15 +64,19 @@ public class OrchestrationRestApi extends AbstractXapiRestController {
     @XapiRequestMapping(value = "/project/{project}", method = GET, restrictTo = Edit, produces = MediaType.APPLICATION_JSON_VALUE)
     @ApiOperation(value = "Get orchestrations")
     public ResponseEntity<OrchestrationProject> getOrchestrations(@Project @PathVariable final String project) {
-        return new ResponseEntity<>(orchestrationService.getAvailableForProject(project), HttpStatus.OK);
+        return new ResponseEntity<>(orchestrationService.getAvailableForProject(project,
+                ContainerServicePermissionUtils.isContainerManager(getSessionUser())), HttpStatus.OK);
     }
 
-    @XapiRequestMapping(value = "/project/{project}", method = PUT, restrictTo = Edit)
+    // Selecting enables commands for the project, so this takes the same access as enabling one
+    @XapiRequestMapping(value = "/project/{project}", method = PUT, restrictTo = Delete)
     @ApiOperation(value = "Set orchestration on project")
     public ResponseEntity<Void> setProjectOrchestration(@Project @PathVariable final String project,
                                                         @RequestParam final long orchestrationId)
-            throws NotFoundException, ContainerConfigService.CommandConfigurationException {
-        orchestrationService.setProjectOrchestration(project, orchestrationId, getSessionUser());
+            throws NotFoundException, ContainerConfigService.CommandConfigurationException, UnauthorizedException {
+        final UserI user = getSessionUser();
+        orchestrationService.setProjectOrchestration(project, orchestrationId, user,
+                ContainerServicePermissionUtils.isContainerManager(user));
         return new ResponseEntity<>(HttpStatus.OK);
     }
 
@@ -102,6 +109,14 @@ public class OrchestrationRestApi extends AbstractXapiRestController {
     @ResponseStatus(value = HttpStatus.NOT_FOUND)
     @ExceptionHandler(value = {NotFoundException.class})
     public String handleNotFound(final Exception e) {
+        final String message = e.getMessage();
+        log.debug(message);
+        return message;
+    }
+
+    @ResponseStatus(value = HttpStatus.FORBIDDEN)
+    @ExceptionHandler(value = {UnauthorizedException.class})
+    public String handleUnauthorized(final Exception e) {
         final String message = e.getMessage();
         log.debug(message);
         return message;

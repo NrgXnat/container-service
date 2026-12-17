@@ -10,7 +10,9 @@ import org.junit.runner.RunWith;
 import org.mockito.Mockito;
 import org.nrg.containers.config.OrchestrationTestConfig;
 import org.nrg.containers.model.command.auto.Command;
+import org.nrg.containers.exceptions.UnauthorizedException;
 import org.nrg.containers.model.command.auto.Command.*;
+import org.nrg.containers.model.command.entity.CommandVisibility;
 import org.nrg.containers.model.command.entity.CommandWrapperInputType;
 import org.nrg.containers.model.orchestration.auto.Orchestration;
 import org.nrg.containers.model.orchestration.auto.Orchestration.OrchestrationIdentifier;
@@ -56,6 +58,107 @@ public class OrchestrationTest {
     private static List<Long> WRAPPER_LIST_BAD;
     private static Orchestration ORCHESTRATION;
     private UserI user;
+
+    @Test
+    @DirtiesContext
+    public void testSelectingEnablesPublicCommandsForProject() throws Exception {
+        Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
+        for (long wrapperId : o.getWrapperIds()) {
+            assertThat(commandService.isEnabledForProject(PROJECT, wrapperId), is(false));
+        }
+
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
+
+        for (long wrapperId : o.getWrapperIds()) {
+            assertThat(commandService.isEnabledForProject(PROJECT, wrapperId), is(true));
+        }
+        OrchestrationProject op = orchestrationService.getAvailableForProject(PROJECT, false);
+        assertThat(op.getSelectedOrchestrationId(), is(o.getId()));
+        assertThat(op.getWrapperIdsToEnable().isEmpty(), is(true));
+    }
+
+    @Test
+    @DirtiesContext
+    public void testProtectedCommandMakesOrchestrationUnavailableToProjectOwner() throws Exception {
+        assertRestrictedCommandMakesOrchestrationUnavailableToProjectOwner(CommandVisibility.PROTECTED_CONTAINER);
+    }
+
+    @Test
+    @DirtiesContext
+    public void testPrivateCommandMakesOrchestrationUnavailableToProjectOwner() throws Exception {
+        assertRestrictedCommandMakesOrchestrationUnavailableToProjectOwner(CommandVisibility.PRIVATE_CONTAINER);
+    }
+
+    private void assertRestrictedCommandMakesOrchestrationUnavailableToProjectOwner(CommandVisibility visibility) throws Exception {
+        Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
+        long restrictedWrapperId = o.getWrapperIds().get(1);
+        long publicWrapperId = o.getWrapperIds().get(0);
+        setVisibility(restrictedWrapperId, visibility);
+
+        //Listed as unavailable for a project owner, naming the command a Container Manager has to enable,
+        //and the owner can't select it
+        OrchestrationProject op = orchestrationService.getAvailableForProject(PROJECT, false);
+        assertThat(op.getAvailableOrchestrations(), hasSize(0));
+        assertThat(op.getWrapperIdsToEnable().isEmpty(), is(true));
+        assertThat(op.getUnavailableOrchestrations(), contains(o));
+        assertThat(op.getWrapperIdsNeedingContainerManager().get(o.getId()), contains(restrictedWrapperId));
+        try {
+            orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
+            fail("A project owner selected an orchestration with a " + visibility.getVisibilityType() + " command");
+        } catch (UnauthorizedException expected) {
+            // expected
+        }
+        assertNull(orchestrationService.findForProject(PROJECT));
+        assertThat(commandService.isEnabledForProject(PROJECT, restrictedWrapperId), is(false));
+        assertThat(commandService.isEnabledForProject(PROJECT, publicWrapperId), is(false));
+
+        //Available to a Container Manager, who may enable any command
+        op = orchestrationService.getAvailableForProject(PROJECT, true);
+        assertThat(op.getAvailableOrchestrations(), hasSize(1));
+        assertThat(op.getUnavailableOrchestrations(), hasSize(0));
+        assertThat(op.getWrapperIdsToEnable().get(o.getId()), is(o.getWrapperIds()));
+
+        //Once a Container Manager has enabled the restricted command for the project, the owner sees the
+        //orchestration, and selecting it enables only the public command
+        commandService.enableForProject(PROJECT, restrictedWrapperId, user.getUsername(), "test");
+        op = orchestrationService.getAvailableForProject(PROJECT, false);
+        assertThat(op.getAvailableOrchestrations(), hasSize(1));
+        assertThat(op.getUnavailableOrchestrations(), hasSize(0));
+        assertThat(op.getWrapperIdsNeedingContainerManager().isEmpty(), is(true));
+        assertThat(op.getWrapperIdsToEnable().get(o.getId()), contains(publicWrapperId));
+
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
+        assertThat(orchestrationService.findForProject(PROJECT), is(o));
+        assertThat(commandService.isEnabledForProject(PROJECT, publicWrapperId), is(true));
+    }
+
+    @Test
+    @DirtiesContext
+    public void testContainerManagerSelectsOrchestrationWithRestrictedCommand() throws Exception {
+        Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
+        setVisibility(o.getWrapperIds().get(1), CommandVisibility.PRIVATE_CONTAINER);
+
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, true);
+
+        assertThat(orchestrationService.findForProject(PROJECT), is(o));
+        for (long wrapperId : o.getWrapperIds()) {
+            assertThat(commandService.isEnabledForProject(PROJECT, wrapperId), is(true));
+        }
+        //The owner sees it now that every command is enabled for the project
+        OrchestrationProject op = orchestrationService.getAvailableForProject(PROJECT, false);
+        assertThat(op.getAvailableOrchestrations(), hasSize(1));
+        assertThat(op.getSelectedOrchestrationId(), is(o.getId()));
+    }
+
+    private void setVisibility(long wrapperId, CommandVisibility visibility) throws Exception {
+        for (Command command : commandService.getAll()) {
+            if (command.xnatCommandWrappers().stream().anyMatch(w -> w.id() == wrapperId)) {
+                commandService.update(command.toBuilder().visibility(visibility.getVisibilityType()).build());
+                return;
+            }
+        }
+        fail("No command has wrapper " + wrapperId);
+    }
 
     @Before
     public void setup() throws Exception {
@@ -306,16 +409,16 @@ public class OrchestrationTest {
         Orchestration o2 = orchestrationService.findWhereWrapperIsFirst(new OrchestrationIdentifier(PROJECT, WRAPPER_LIST.get(0)));
         assertNull(o2);
 
-        OrchestrationProject op = orchestrationService.getAvailableForProject(PROJECT);
+        OrchestrationProject op = orchestrationService.getAvailableForProject(PROJECT, false);
         assertNull(op.getSelectedOrchestrationId());
 
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
 
         o2 = orchestrationService.findWhereWrapperIsFirst(new OrchestrationIdentifier(PROJECT, WRAPPER_LIST.get(0)));
         assertNotNull(o2);
         assertThat(o, is(o2));
 
-        op = orchestrationService.getAvailableForProject(PROJECT);
+        op = orchestrationService.getAvailableForProject(PROJECT, false);
         assertThat(op.getSelectedOrchestrationId(), is(o.getId()));
     }
 
@@ -328,7 +431,7 @@ public class OrchestrationTest {
         expectedException.expect(InvalidParameterException.class);
         expectedException.expectMessage("Orchestration " + o.getName() + " (" +
                 o.getId()+ ") cannot be added to a project because it is not enabled.");
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
     }
 
     @Test
@@ -337,14 +440,14 @@ public class OrchestrationTest {
         Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
         expectedException.expect(NotFoundException.class);
         expectedException.expectMessage("Could not find entity with ID");
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId()+500, user);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId()+500, user, false);
     }
 
     @Test
     @DirtiesContext
     public void testFindWhereWrapperIsFirst() throws Exception {
         Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
         Orchestration o2 = orchestrationService.findWhereWrapperIsFirst(new OrchestrationIdentifier(PROJECT, WRAPPER_LIST.get(0)));
         assertNotNull(o2);
         assertThat(o, is(o2));
@@ -354,7 +457,7 @@ public class OrchestrationTest {
     @DirtiesContext
     public void testFindWhereWrapperIsFirstDisabled() throws Exception {
         Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
         orchestrationService.setEnabled(o.getId(), false, user);
         Orchestration o2 = orchestrationService.findWhereWrapperIsFirst(new OrchestrationIdentifier(PROJECT, WRAPPER_LIST.get(0)));
         assertNull(o2);
@@ -364,7 +467,7 @@ public class OrchestrationTest {
     @DirtiesContext
     public void testFindWhereWrapperIsFirstRemoved() throws Exception {
         Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
         Orchestration o2 = orchestrationService.findWhereWrapperIsFirst(new OrchestrationIdentifier(PROJECT, WRAPPER_LIST.get(0)));
         assertThat(o, is(o2));
         orchestrationService.removeProjectOrchestration(PROJECT);
@@ -376,7 +479,7 @@ public class OrchestrationTest {
     @DirtiesContext
     public void testFindWhereWrapperIsFirstNotMatched() throws Exception {
         Orchestration orig = orchestrationService.createOrUpdate(ORCHESTRATION);
-        orchestrationService.setProjectOrchestration(PROJECT, orig.getId(), user);
+        orchestrationService.setProjectOrchestration(PROJECT, orig.getId(), user, false);
 
         Orchestration o = orchestrationService.findWhereWrapperIsFirst(new OrchestrationIdentifier(PROJECT, WRAPPER_LIST.get(1)));
         assertNull(o);
@@ -394,50 +497,57 @@ public class OrchestrationTest {
     public void testGetAvailableForProject() throws Exception {
         Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
 
-        //Test no orchestration is availble if individual wrappers are not enabled for the project
-        OrchestrationProject op = orchestrationService.getAvailableForProject(PROJECT);
+        //An orchestration of public commands is available before its wrappers are enabled for the project,
+        //and lists the wrappers that selecting it will enable
+        OrchestrationProject op = orchestrationService.getAvailableForProject(PROJECT, false);
         assertNull(op.getSelectedOrchestrationId());
-        assertThat(op.getAvailableOrchestrations(), hasSize(0));
+        assertThat(op.getAvailableOrchestrations(), hasSize(1));
+        assertThat(op.getWrapperIdsToEnable().get(o.getId()), is(o.getWrapperIds()));
 
-        //Enable the individual wrappers for the project
+        //Enable one wrapper for the project: only the other is left to enable
         commandService.enableForProject(PROJECT, o.getWrapperIds().get(0), user.getUsername(), "test");
+        op = orchestrationService.getAvailableForProject(PROJECT, false);
+        assertThat(op.getWrapperIdsToEnable().get(o.getId()), contains(o.getWrapperIds().get(1)));
+
+        //Enable the other: nothing is left to enable
         commandService.enableForProject(PROJECT, o.getWrapperIds().get(1), user.getUsername(), "test");
-        op = orchestrationService.getAvailableForProject(PROJECT);
+        op = orchestrationService.getAvailableForProject(PROJECT, false);
         assertNull(op.getSelectedOrchestrationId());
         assertThat(op.getAvailableOrchestrations(), hasSize(1));
         assertThat(op.getAvailableOrchestrations().get(0).isEnabled(), is(true));
+        assertThat(op.getWrapperIdsToEnable().containsKey(o.getId()), is(false));
 
         //Enable the Orchestration for the project
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user);
-        op = orchestrationService.getAvailableForProject(PROJECT);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
+        op = orchestrationService.getAvailableForProject(PROJECT, false);
         assertNotNull(op.getSelectedOrchestrationId());
         assertThat(op.getAvailableOrchestrations().get(0).isEnabled(), is(true));
 
         //Disable the Orchestration at the site, will disable the project orchestration
         orchestrationService.setEnabled(o.getId(), false, user);
-        op = orchestrationService.getAvailableForProject(PROJECT);
+        op = orchestrationService.getAvailableForProject(PROJECT, false);
         assertNull(op.getSelectedOrchestrationId());
         assertThat(op.getAvailableOrchestrations(), hasSize(1));
         assertThat(op.getAvailableOrchestrations().get(0).isEnabled(), is(false));
 
         //Enable the Orchestration at the site, Project level Orchestration has to be re-enabled
         orchestrationService.setEnabled(o.getId(), true, user);
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user);
-        op = orchestrationService.getAvailableForProject(PROJECT);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
+        op = orchestrationService.getAvailableForProject(PROJECT, false);
         assertThat(op.getSelectedOrchestrationId(), is(o.getId()));
         assertThat(op.getAvailableOrchestrations(), hasSize(1));
         assertThat(op.getAvailableOrchestrations().get(0).isEnabled(), is(true));
 
         String name = "alt";
         orchestrationService.createOrUpdate(new Orchestration(0L, name, WRAPPER_LIST));
-        op = orchestrationService.getAvailableForProject(PROJECT);
+        op = orchestrationService.getAvailableForProject(PROJECT, false);
         assertThat(op.getSelectedOrchestrationId(), is(o.getId()));
         assertThat(op.getAvailableOrchestrations(), hasSize(2));
         assertThat(op.getAvailableOrchestrations().get(0).isEnabled(), is(true));
         assertThat(op.getAvailableOrchestrations().get(1).isEnabled(), is(true));
 
         orchestrationService.removeProjectOrchestration(PROJECT);
-        op = orchestrationService.getAvailableForProject(PROJECT);
+        op = orchestrationService.getAvailableForProject(PROJECT, false);
         assertNull(op.getSelectedOrchestrationId());
         assertThat(op.getAvailableOrchestrations(), hasSize(2));
     }
@@ -450,7 +560,7 @@ public class OrchestrationTest {
         Orchestration o2 = orchestrationService.findForProject(PROJECT);
         assertNull(o2);
 
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
         o2 = orchestrationService.findForProject(PROJECT);
         assertThat(o2, is(o));
 
@@ -464,7 +574,7 @@ public class OrchestrationTest {
         assertNull(o2);
 
         orchestrationService.setEnabled(o.getId(), true, user);
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
         o2 = orchestrationService.findForProject(PROJECT);
         assertThat(o2, is(o));
 
@@ -477,7 +587,7 @@ public class OrchestrationTest {
     @DirtiesContext
     public void testDisableFromCommand() throws Exception {
         Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
         commandService.disableForSite(o.getWrapperIds().get(0), user.getUsername(), "test");
         Orchestration o2 = orchestrationService.findForProject(PROJECT);
         assertNull(o2);
@@ -498,7 +608,7 @@ public class OrchestrationTest {
     public void testDisableFromCommandMultithreaded() throws Exception {
         Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
         orchestrationService.createOrUpdate(new Orchestration(0L, "alt", WRAPPER_LIST));
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
         ExecutorService executor = Executors.newFixedThreadPool(10);
         List<Callable<Void>> callableTasks = new ArrayList<>();
         callableTasks.add(() -> {
