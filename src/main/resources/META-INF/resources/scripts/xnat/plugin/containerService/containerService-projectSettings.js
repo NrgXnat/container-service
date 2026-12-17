@@ -906,7 +906,8 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                                 },
                                 fail: function (e) {
                                     errorHandler(e);
-                                    projCommandOrchestrationManager.init();
+                                    // some commands may have been enabled before the failure, so reload both tables
+                                    projCommandConfigManager.refreshTable();
                                 }
                             });
                         };

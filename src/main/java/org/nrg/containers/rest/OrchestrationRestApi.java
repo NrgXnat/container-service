@@ -68,7 +68,8 @@ public class OrchestrationRestApi extends AbstractXapiRestController {
                 ContainerServicePermissionUtils.isContainerManager(getSessionUser())), HttpStatus.OK);
     }
 
-    @XapiRequestMapping(value = "/project/{project}", method = PUT, restrictTo = Edit)
+    // Selecting enables commands for the project, so this takes the same access as enabling one
+    @XapiRequestMapping(value = "/project/{project}", method = PUT, restrictTo = Delete)
     @ApiOperation(value = "Set orchestration on project")
     public ResponseEntity<Void> setProjectOrchestration(@Project @PathVariable final String project,
                                                         @RequestParam final long orchestrationId)

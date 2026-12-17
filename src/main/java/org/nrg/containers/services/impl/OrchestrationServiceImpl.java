@@ -165,18 +165,21 @@ public class OrchestrationServiceImpl implements OrchestrationService {
     @Override
     public void setProjectOrchestration(String project, long orchestrationId, UserI user, boolean containerManager)
             throws NotFoundException, ContainerConfigService.CommandConfigurationException, UnauthorizedException {
-        if (!containerManager) {
-            Orchestration orchestration = retrieve(orchestrationId);
-            if (!wrapperIdsNotEnabledForProject(project, orchestration).stream().allMatch(this::projectOwnerMayEnable)) {
-                throw new UnauthorizedException("Orchestration " + orchestration.getName() + " (" + orchestrationId +
-                        ") includes a command that a Container Manager has to enable for project " + project +
-                        " before the orchestration can be selected.");
-            }
+        Orchestration orchestration = retrieve(orchestrationId);
+        if (!orchestration.isEnabled()) {
+            throw new InvalidParameterException("Orchestration " + orchestration.getName() + " (" +
+                    orchestrationId + ") cannot be added to a project because it is not enabled.");
         }
-        List<Long> wrapperIds = orchestrationEntityService.setProjectOrchestration(project, orchestrationId);
-        for (Long wrapperId : wrapperIds) {
+        List<Long> notEnabled = wrapperIdsNotEnabledForProject(project, orchestration);
+        if (!containerManager && !notEnabled.stream().allMatch(this::projectOwnerMayEnable)) {
+            throw new UnauthorizedException("Orchestration " + orchestrationId + " includes a command that a " +
+                    "Container Manager has to enable for this project before the orchestration can be selected.");
+        }
+        // enable the commands first, so a failure leaves the project's selection as it was
+        for (Long wrapperId : notEnabled) {
             containerConfigService.enableForProject(project, wrapperId, user.getUsername(), "Setup orchestration");
         }
+        orchestrationEntityService.setProjectOrchestration(project, orchestrationId);
     }
 
     @Override
