@@ -39,6 +39,7 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
         wrapperList,
         projectCommandOptions = {},
         isContainerManager = false,
+        knownCommandLabels = {},
         errorHandler;
 
     var projectDataTypeSingularName = XNAT.app.displayNames.singular.project;
@@ -554,7 +555,7 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
 
         function editConfigButton(command, wrapper, enabledForProject){
             var commandVisibility = command['visibility'];
-            if (commandVisibility === "protected" && enabledForProject === false) {
+            if (commandVisibility === "protected" && enabledForProject === false && !isContainerManager) {
                 return spawnContactContainerManager(command, wrapper);
             } else {
                 return spawn('button.btn.sm', {
@@ -581,33 +582,76 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                     var checkbox = this;
                     var enabled = checkbox.checked;
                     var enabledFlag = (enabled) ? 'enabled' : 'disabled';
+                    // only a Container Manager can enable a protected or private command again
+                    var needsManagerToEnable = !isContainerManager &&
+                        (command['visibility'] === 'protected' || command['visibility'] === 'private');
 
-                    XNAT.xhr.put({
-                        url: projConfigEnableUrl(command.id,wrapper.name,enabledFlag),
-                        success: function(){
-                            var status = (enabled ? ' enabled' : ' disabled');
-                            checkbox.value = enabled;
-                            wrapperList[wrapper.id].enabled = enabled;
-                            refreshCommandWrapperList(wrapper.id);
-                            projCommandOrchestrationManager.init();
-                            XNAT.ui.banner.top(2000, '<b>' + wrapper.name+ '</b> ' + status, 'success');
-                        },
-                        fail: function(e){
-                            // the change was not saved, so put the switch back
-                            checkbox.checked = !enabled;
-                            projCommandConfigManager.setMasterEnableSwitch();
-                            if (enabled && e.status === 401) {
-                                XNAT.ui.banner.top(5000, 'A Container Manager has to enable <b>' + escapeHtml(wrapper.name) + '</b> for this ' + projectDataTypeSingularName.toLowerCase() + '.', 'error');
-                            } else {
-                                errorHandler(e, 'Could not ' + (enabled ? 'enable' : 'disable') + ' ' + wrapper.name);
+                    function save(){
+                        XNAT.xhr.put({
+                            url: projConfigEnableUrl(command.id,wrapper.name,enabledFlag),
+                            success: function(){
+                                var status = (enabled ? ' enabled' : ' disabled');
+                                checkbox.value = enabled;
+                                wrapperList[wrapper.id].enabled = enabled;
+                                refreshCommandWrapperList(wrapper.id);
+                                XNAT.ui.banner.top(2000, '<b>' + escapeHtml(wrapper.name) + '</b> ' + status, 'success');
+                                if (!enabled && needsManagerToEnable) {
+                                    // the row no longer has a switch, so redraw the table (and the orchestration table with it)
+                                    projCommandConfigManager.refreshTable();
+                                } else {
+                                    projCommandOrchestrationManager.init();
+                                }
+                            },
+                            fail: function(e){
+                                // the change was not saved, so put the switch back
+                                checkbox.checked = !enabled;
+                                projCommandConfigManager.setMasterEnableSwitch();
+                                if (enabled && e.status === 401 && /A Container Manager has to enable/.test(e.responseText || '')) {
+                                    XNAT.ui.banner.top(5000, 'A Container Manager has to enable <b>' + escapeHtml(wrapper.name) + '</b> for this ' + projectDataTypeSingularName.toLowerCase() + '.', 'error');
+                                } else {
+                                    errorHandler(e, 'Could not ' + (enabled ? 'enable' : 'disable') + ' ' + wrapper.name);
+                                }
+                            }
+                        });
+                        projCommandConfigManager.setMasterEnableSwitch();
+                    }
+
+                    if (enabled || !needsManagerToEnable) {
+                        save();
+                        return;
+                    }
+                    var confirmed = false;
+                    XNAT.dialog.open({
+                        width: 450,
+                        title: 'Disable command',
+                        content: spawn('p', { html: 'Only a Container Manager can enable <b>' + escapeHtml(wrapper.name) +
+                            '</b> for this ' + projectDataTypeSingularName.toLowerCase() + ' again. Disable it?' }),
+                        buttons: [
+                            {
+                                label: 'Disable',
+                                isDefault: true,
+                                close: true,
+                                action: function(){
+                                    confirmed = true;
+                                    save();
+                                }
+                            },
+                            {
+                                label: 'Cancel',
+                                close: true
+                            }
+                        ],
+                        afterClose: function(){
+                            if (!confirmed) {
+                                checkbox.checked = true;
+                                projCommandConfigManager.setMasterEnableSwitch();
                             }
                         }
                     });
-                    projCommandConfigManager.setMasterEnableSwitch();
                 }
             });
 
-            if (!isEnabled && command['visibility'] === 'protected') {
+            if (!isEnabled && command['visibility'] === 'protected' && !isContainerManager) {
                 return spawn('div.center', [disabledSpan()]);
             } else {
                 return spawn('div.center', [
@@ -634,10 +678,22 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                     var enabledFlag = (enabled) ? 'enabled' : 'disabled';
                     var atleastOneRowHasACheckBox = false;
                     // iterate through each command toggle and set it to 'enabled' or 'disabled' depending on the user's click
+                    var leftEnabled = 0;
                     $('.wrapper-enable').each(function(){
                         var status = ($(this).is(':checked')) ? 'enabled' : 'disabled';
-                        if (status !== enabledFlag) $(this).click();
+                        if (status === enabledFlag) return;
+                        // a user who isn't a Container Manager couldn't turn a protected or private command back on,
+                        // so disabling all leaves those as they are
+                        var visibility = $(this).closest('tr').data('visibility');
+                        if (!enabled && !isContainerManager && (visibility === 'protected' || visibility === 'private')) {
+                            leftEnabled++;
+                            return;
+                        }
+                        $(this).click();
                     });
+                    if (leftEnabled) {
+                        XNAT.ui.banner.top(5000, 'Protected and private commands were left enabled. Only a Container Manager can enable them again.', 'note');
+                    }
                     if (atleastOneRowHasACheckBox) {
                         XNAT.ui.banner.top(2000, 'All commands <b>'+enabledFlag+'</b>.', 'success');
                     }
@@ -687,7 +743,7 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
 
 
         function handleCommand(command, wrapper) {
-            projCommandConfigManager.getEnabledStatus(command,wrapper).done(function(data){
+            return projCommandConfigManager.getEnabledStatus(command,wrapper).done(function(data){
                 var enabled = data['enabled-for-project'];
                 // a private command is listed once it is enabled for this project. A Container Manager sees it
                 // before that, and is the one who enables it.
@@ -726,18 +782,26 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
   projCommandConfigManager.getAll().done(function(data) {
             commandList = data;
 
+            // returns a promise that settles once every row's status request has, failed or not
             function buildCommandRows() {
+                var requests = [];
                 if (commandList.length) {
                     commandList.forEach(function(command){
                         if (command.xnat) { // if an xnat wrapper has been defined for this command...
                             for (var k = 0, l = command.xnat.length; k < l; k++) {
-                                handleCommand(command, command.xnat[k]);
+                                knownCommandLabels[command.xnat[k].id] = command.xnat[k].name;
+                                requests.push(handleCommand(command, command.xnat[k])
+                                    .then(null, function () { return $.Deferred().resolve(); }));
                             }
                         }
                     });
                 } else {
                     showNoCommandExists();
                 }
+                return $.when.apply($, requests).then(function () {
+                    // rows arrive after the table is first drawn, so set the master switch again now
+                    projCommandConfigManager.setMasterEnableSwitch();
+                });
             }
 
             // the user's roles decide which commands are listed, so read them before building the rows.
@@ -746,15 +810,20 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                 url: restUrl('/xapi/users/' + PAGE.username + '/roles'),
                 success: function (userRoles) {
                     isContainerManager = (userRoles.indexOf('ContainerManager') >= 0);
-                    buildCommandRows();
+                    var rowsLoaded = buildCommandRows();
 
                     XNAT.plugin.containerService.isAdmin = (userRoles.indexOf('Administrator') >= 0);
                     XNAT.plugin.containerService.commandAutomation.init();
-                    projCommandOrchestrationManager.init();
+                    // the orchestration table names commands from the rows, so it waits for them
+                    rowsLoaded.then(function () {
+                        projCommandOrchestrationManager.init();
+                    });
                 },
                 fail: function (e) {
                     // without the roles, list the commands as for a user who isn't a Container Manager
-                    buildCommandRows();
+                    buildCommandRows().then(function () {
+                        projCommandOrchestrationManager.init();
+                    });
                     errorHandler(e);
                 }
             });
@@ -780,6 +849,8 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
             }
         });
         if (atleastOneRowHasACheckBox) {
+            // a refresh hides the switch before its rows load, so show it again once they're in
+            $('#wrapper-all-enable').prop('disabled', false).parents('.switchbox').removeClass('disabled').show();
             if (allEnabled) {
                 $('#wrapper-all-enable').prop('checked','checked');
             } else {
@@ -846,7 +917,7 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
         }
 
         function commandLabel(wid) {
-            return projectCommandOptions[wid] ? projectCommandOptions[wid].label : 'Command ' + wid;
+            return projectCommandOptions[wid] ? projectCommandOptions[wid].label : (knownCommandLabels[wid] || 'Command ' + wid);
         }
 
         // Configure Commands doesn't list every command for every user: a private command enabled in none of the
@@ -855,8 +926,10 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
             return !wrapperList[wid];
         }
 
+        // a command the user can see but that isn't in the table, such as one disabled for the site, keeps its name
         function restrictedLabel(wid) {
-            return isHidden(wid) ? 'a restricted command' : commandLabel(wid);
+            if (!isHidden(wid)) return commandLabel(wid);
+            return knownCommandLabels[wid] || 'a restricted command';
         }
 
         function listInWords(items) {
@@ -891,7 +964,8 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                     }));
                 }
             });
-            if (needManager.length) {
+            // an orchestration that is disabled for the site says so in the last column; enabling a command wouldn't help
+            if (needManager.length && o.enabled) {
                 cell.push(textEl('div.orchestration-unavailable-note',
                     'Unavailable. Contact a Container Manager to enable ' +
                     listInWords(needManager.map(restrictedLabel)) + ' for this ' +
@@ -900,6 +974,67 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                 }));
             }
             return cell;
+        }
+
+        // selects the orchestration for the project, asking first when that enables commands
+        function selectWithConfirm(o) {
+            const toEnable = wrapperIdsToEnable[o.id] || [];
+            const selectOrchestration = function () {
+                XNAT.xhr.put({
+                    url: rootUrl('/xapi/orchestration/project/' + projectId + '?orchestrationId=' + o.id),
+                    success: function () {
+                        XNAT.ui.banner.top(2000, 'Orchestration <b>' + escapeHtml(o.name) + '</b> added' +
+                            (toEnable.length ? ', and ' + commandCount(toEnable.length) + ' enabled' : ''),
+                            'success');
+                        // the Configure Commands table rebuilds the orchestration table when it reloads
+                        projCommandConfigManager.refreshTable();
+                    },
+                    fail: function (e) {
+                        errorHandler(e);
+                        // some commands may have been enabled before the failure, so reload both tables
+                        projCommandConfigManager.refreshTable();
+                    }
+                });
+            };
+            if (!toEnable.length) {
+                selectOrchestration();
+                return;
+            }
+            let confirmed = false;
+            XNAT.dialog.open({
+                width: 500,
+                title: 'Select orchestration',
+                content: spawn('div', [
+                    spawn('p', { html: 'Selecting <b>' + escapeHtml(o.name) + '</b> enables ' +
+                        commandCount(toEnable.length) + ' for this ' +
+                        projectDataTypeSingularName.toLowerCase() + ':' }),
+                    spawn('ul', { style: { marginLeft: '20px', listStyle: 'disc' } },
+                        toEnable.map(function (wid) {
+                            return textEl('li', commandLabel(wid));
+                        }))
+                ]),
+                buttons: [
+                    {
+                        label: 'Enable and select',
+                        isDefault: true,
+                        close: true,
+                        action: function () {
+                            confirmed = true;
+                            selectOrchestration();
+                        }
+                    },
+                    {
+                        label: 'Cancel',
+                        close: true
+                    }
+                ],
+                afterClose: function () {
+                    // closed without confirming: put the selection back as it was
+                    if (!confirmed) {
+                        projCommandOrchestrationManager.init();
+                    }
+                }
+            });
         }
 
         function radioBtn(checked, o) {
@@ -915,63 +1050,7 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                 onchange: function () {
                     let radio = $(this);
                     if (o) {
-                        const toEnable = wrapperIdsToEnable[o.id] || [];
-                        const selectOrchestration = function () {
-                            XNAT.xhr.put({
-                                url: rootUrl('/xapi/orchestration/project/' + projectId + '?orchestrationId=' + o.id),
-                                success: function () {
-                                    XNAT.ui.banner.top(2000, 'Orchestration <b>' + escapeHtml(o.name) + '</b> added' +
-                                        (toEnable.length ? ', and ' + commandCount(toEnable.length) + ' enabled' : ''),
-                                        'success');
-                                    // the Configure Commands table rebuilds the orchestration table when it reloads
-                                    projCommandConfigManager.refreshTable();
-                                },
-                                fail: function (e) {
-                                    errorHandler(e);
-                                    // some commands may have been enabled before the failure, so reload both tables
-                                    projCommandConfigManager.refreshTable();
-                                }
-                            });
-                        };
-                        if (!toEnable.length) {
-                            selectOrchestration();
-                            return;
-                        }
-                        let confirmed = false;
-                        XNAT.dialog.open({
-                            width: 500,
-                            title: 'Select orchestration',
-                            content: spawn('div', [
-                                spawn('p', { html: 'Selecting <b>' + escapeHtml(o.name) + '</b> enables ' +
-                                    commandCount(toEnable.length) + ' for this ' +
-                                    projectDataTypeSingularName.toLowerCase() + ':' }),
-                                spawn('ul', { style: { marginLeft: '20px', listStyle: 'disc' } },
-                                    toEnable.map(function (wid) {
-                                        return textEl('li', commandLabel(wid));
-                                    }))
-                            ]),
-                            buttons: [
-                                {
-                                    label: 'Enable and select',
-                                    isDefault: true,
-                                    close: true,
-                                    action: function () {
-                                        confirmed = true;
-                                        selectOrchestration();
-                                    }
-                                },
-                                {
-                                    label: 'Cancel',
-                                    close: true
-                                }
-                            ],
-                            afterClose: function () {
-                                // closed without confirming: put the selection back as it was
-                                if (!confirmed) {
-                                    projCommandOrchestrationManager.init();
-                                }
-                            }
-                        });
+                        selectWithConfirm(o);
                     } else {
                         XNAT.xhr.delete({
                             url: rootUrl('/xapi/orchestration/project/' + projectId),
@@ -987,6 +1066,17 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                 }
             });
 
+            // a selected orchestration can gain a command later; the checked button fires no change, so offer a button
+            if (o && checked && (wrapperIdsToEnable[o.id] || []).length) {
+                return spawn('div.center', [ckbox, spawn('br'), spawn('button.btn.sm.orchestration-enable-commands', {
+                    type: 'button',
+                    style: { marginTop: '4px' },
+                    onclick: function (e) {
+                        e.preventDefault();
+                        selectWithConfirm(o);
+                    }
+                }, 'Enable')]);
+            }
             return spawn('div.center', [ckbox]);
         }
 
@@ -1004,7 +1094,7 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
 
                 if (!data.availableOrchestrations.length && !unavailableOrchestrations.length) {
                     coTable.tr()
-                        .td({ colSpan: 3, html: 'No orchestrations are set up on this site yet.' })
+                        .td({ colSpan: 3, html: 'No orchestrations are available to this ' + projectDataTypeSingularName.toLowerCase() + '.' })
                 }
 
                 data.availableOrchestrations.forEach(function(o) {
