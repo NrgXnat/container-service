@@ -7,6 +7,7 @@ import org.nrg.containers.exceptions.CommandValidationException;
 import org.nrg.containers.model.command.auto.Command;
 import org.nrg.containers.model.command.auto.Command.CommandWrapper;
 import org.nrg.containers.model.command.auto.CommandSummaryForContext;
+import org.nrg.containers.model.command.entity.CommandVisibility;
 import org.nrg.containers.model.command.entity.CommandEntity;
 import org.nrg.containers.model.command.entity.CommandWrapperEntity;
 import org.nrg.containers.model.configuration.CommandConfiguration;
@@ -409,6 +410,18 @@ public class CommandServiceImpl implements CommandService {
     @Override
     public boolean isEnabledForProject(final String project, final long wrapperId) throws NotFoundException {
         return containerConfigService.isEnabledForProject(project, wrapperId);
+    }
+
+    @Override
+    public boolean projectOwnerMayEnable(final String project, final long wrapperId) throws NotFoundException {
+        final CommandVisibility visibility = commandEntityService.getCommandByWrapperId(wrapperId).getVisibilityType();
+        return visibility == null || visibility == CommandVisibility.PUBLIC_CONTAINER
+                || containerConfigService.isEnabledForProject(project, wrapperId);
+    }
+
+    @Override
+    public boolean projectOwnerMayEnable(final String project, final long commandId, final String wrapperName) throws NotFoundException {
+        return projectOwnerMayEnable(project, getWrapperId(commandId, wrapperName));
     }
 
     @Override

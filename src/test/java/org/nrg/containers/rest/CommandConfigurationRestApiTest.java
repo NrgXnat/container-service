@@ -24,6 +24,10 @@ import org.nrg.xdat.security.services.RoleServiceI;
 import org.nrg.xdat.security.services.UserManagementServiceI;
 import org.nrg.xft.security.UserI;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.nrg.xdat.security.services.PermissionsServiceI;
+import java.util.Collections;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -39,11 +43,14 @@ import java.io.File;
 
 import static org.hamcrest.core.Is.is;
 import static org.junit.Assert.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -89,6 +96,8 @@ public class CommandConfigurationRestApiTest {
     @Autowired private ConfigService mockConfigService;
     @Autowired private RoleServiceI mockRoleService;
     @Autowired private UserManagementServiceI mockUserManagementServiceI;
+    @Autowired private PermissionsServiceI mockPermissionsService;
+    @Autowired @Qualifier("mockNamedParameterJdbcTemplate") private NamedParameterJdbcTemplate mockTemplate;
 
     @Rule public TemporaryFolder folder = new TemporaryFolder(new File("/tmp"));
 
@@ -448,5 +457,66 @@ public class CommandConfigurationRestApiTest {
                 commandConfigurationInternalDisabledJson,
                 Scope.Project,
                 project);
+    }
+
+    private UserI mockProjectOwner() throws Exception {
+        // another test may have saved a configuration as "owner" on the shared mock
+        Mockito.clearInvocations(mockConfigService);
+        final UserI owner = Mockito.mock(UserI.class);
+        when(owner.getLogin()).thenReturn("owner");
+        when(owner.getUsername()).thenReturn("owner");
+        when(mockUserManagementServiceI.getUser("owner")).thenReturn(owner);
+        // the owner has Delete access to the project, so only the Container Manager rule can refuse the call
+        when(mockTemplate.queryForList(anyString(), anyMap())).thenReturn(Collections.singletonList(Collections.singletonMap("id", project)));
+        when(mockPermissionsService.canDelete(owner, project)).thenReturn(true);
+        // not enabled for the project, whatever other tests stubbed on the shared mock
+        when(mockConfigService.getConfig(ContainerConfigService.TOOL_ID, configPath, Scope.Project, project)).thenReturn(null);
+        return owner;
+    }
+
+    private void mockCommandVisibility(final String visibility) throws Exception {
+        when(mockCommandEntityService.getCommandByWrapperId(100L)).thenReturn(CommandEntity.fromPojo(Command.builder()
+                .id(0L).name("aCommand").type("docker").visibility(visibility)
+                .addCommandWrapper(CommandWrapper.builder().id(100L).name("aWrapper").build())
+                .build()));
+    }
+
+    @Test
+    public void testProjectOwnerCannotEnableProtectedCommand() throws Exception {
+        final UserI owner = mockProjectOwner();
+        mockCommandVisibility("protected");
+
+        mockMvc.perform(put(projectEnableRestPath)
+                        .with(authentication(new TestingAuthenticationToken(owner, "pass")))
+                        .with(csrf())
+                        .with(testSecurityContext()))
+                .andExpect(status().isUnauthorized());
+        verify(mockConfigService, never()).replaceConfig(eq("owner"), any(), anyString(), anyString(), anyString(), any(Scope.class), anyString());
+    }
+
+    @Test
+    public void testProjectOwnerCannotConfigureProtectedCommandNotEnabledForProject() throws Exception {
+        final UserI owner = mockProjectOwner();
+        mockCommandVisibility("protected");
+
+        mockMvc.perform(post(projectConfigRestPath).param("enable", "false")
+                        .contentType(JSON).content(commandConfigurationJson)
+                        .with(authentication(new TestingAuthenticationToken(owner, "pass")))
+                        .with(csrf())
+                        .with(testSecurityContext()))
+                .andExpect(status().isUnauthorized());
+        verify(mockConfigService, never()).replaceConfig(eq("owner"), any(), anyString(), anyString(), anyString(), any(Scope.class), anyString());
+    }
+
+    @Test
+    public void testProjectOwnerEnablesPublicCommand() throws Exception {
+        final UserI owner = mockProjectOwner();
+        mockCommandVisibility("public");
+
+        mockMvc.perform(put(projectEnableRestPath)
+                        .with(authentication(new TestingAuthenticationToken(owner, "pass")))
+                        .with(csrf())
+                        .with(testSecurityContext()))
+                .andExpect(status().isOk());
     }
 }

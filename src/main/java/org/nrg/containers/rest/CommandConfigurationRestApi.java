@@ -155,8 +155,10 @@ public class CommandConfigurationRestApi extends AbstractXapiRestController {
                                                     final @PathVariable String wrapperName,
                                                     final @RequestParam(required = false, defaultValue = "true") boolean enable,
                                                     final @RequestParam(required = false) String reason)
-            throws CommandConfigurationException, NotFoundException {
+            throws CommandConfigurationException, NotFoundException, UnauthorizedException {
         final UserI userI = XDAT.getUserDetails();
+        // checked whatever enable is, so defaults aren't saved for a command the project doesn't have yet
+        checkMayEnableForProjectOrThrow(project, commandService.projectOwnerMayEnable(project, commandId, wrapperName));
 
         commandService.configureForProject(commandConfiguration, project, commandId, wrapperName, enable, userI.getLogin(), reason);
         return new ResponseEntity<>(HttpStatus.CREATED);
@@ -169,8 +171,10 @@ public class CommandConfigurationRestApi extends AbstractXapiRestController {
                                                     final @PathVariable long wrapperId,
                                                     final @RequestParam(required = false, defaultValue = "true") boolean enable,
                                                     final @RequestParam(required = false) String reason)
-            throws CommandConfigurationException, NotFoundException {
+            throws CommandConfigurationException, NotFoundException, UnauthorizedException {
         final UserI userI = XDAT.getUserDetails();
+        // checked whatever enable is, so defaults aren't saved for a command the project doesn't have yet
+        checkMayEnableForProjectOrThrow(project, commandService.projectOwnerMayEnable(project, wrapperId));
 
         commandService.configureForProject(commandConfiguration, project, wrapperId, enable, userI.getLogin(), reason);
         return new ResponseEntity<>(HttpStatus.CREATED);
@@ -308,6 +312,7 @@ public class CommandConfigurationRestApi extends AbstractXapiRestController {
                                                     final @RequestParam(required = false) String reason)
             throws CommandConfigurationException, NotFoundException, UnauthorizedException {
         checkPermissionsOrThrow(project, Delete);
+        checkMayEnableForProjectOrThrow(project, commandService.projectOwnerMayEnable(project, commandId, wrapperName));
         final UserI userI = XDAT.getUserDetails();
         commandService.enableForProject(project, commandId, wrapperName, userI.getLogin(), reason);
         return ResponseEntity.ok().build();
@@ -320,6 +325,7 @@ public class CommandConfigurationRestApi extends AbstractXapiRestController {
                                                     final @RequestParam(required = false) String reason)
             throws CommandConfigurationException, NotFoundException, UnauthorizedException {
         checkPermissionsOrThrow(project, Delete);
+        checkMayEnableForProjectOrThrow(project, commandService.projectOwnerMayEnable(project, wrapperId));
         final UserI userI = XDAT.getUserDetails();
         commandService.enableForProject(project, wrapperId, userI.getLogin(), reason);
         return ResponseEntity.ok().build();
@@ -422,6 +428,16 @@ public class CommandConfigurationRestApi extends AbstractXapiRestController {
         return message;
     }
 
+
+    /**
+     * A Container Manager may enable any command for a project. Anyone else may enable a command only when a
+     * project owner may ({@link CommandService#projectOwnerMayEnable(String, long)}).
+     */
+    private void checkMayEnableForProjectOrThrow(final String projectId, final boolean projectOwnerMayEnable) throws UnauthorizedException {
+        if (!projectOwnerMayEnable && !ContainerServicePermissionUtils.isContainerManager(XDAT.getUserDetails())) {
+            throw new UnauthorizedException(String.format("A Container Manager has to enable this command for project %s.", projectId));
+        }
+    }
 
     private void checkPermissionsOrThrow(final String projectId, final AccessLevel accessLevel) throws UnauthorizedException {
         final UserI user = getSessionUser();

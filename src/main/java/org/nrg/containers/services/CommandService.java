@@ -75,6 +75,14 @@ public interface CommandService {
     void disableForProject(String project, long wrapperId, final String username, final String reason) throws CommandConfigurationException, NotFoundException;
     void disableForProject(String project, long commandId, String wrapperName, final String username, final String reason) throws CommandConfigurationException, NotFoundException;
     boolean isEnabledForProject(String project, long wrapperId) throws NotFoundException;
+
+    /**
+     * Whether a project owner may enable this command for the project. That holds for a public command, and for
+     * one that is already enabled for the project. A protected or private command is first enabled for a project
+     * by a Container Manager.
+     */
+    boolean projectOwnerMayEnable(String project, long wrapperId) throws NotFoundException;
+    boolean projectOwnerMayEnable(String project, long commandId, String wrapperName) throws NotFoundException;
     boolean isEnabledForProject(String project, long commandId, String wrapperName) throws NotFoundException;
     ProjectEnabledReport isEnabledForProjectAsReport(String project, long wrapperId) throws NotFoundException;
     ProjectEnabledReport isEnabledForProjectAsReport(String project, long commandId, String wrapperName) throws NotFoundException;
