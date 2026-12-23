@@ -58,6 +58,10 @@ public class ProjectOwnerMayEnableTest {
     public void testPublicCommand() throws Exception {
         assertThat(commandService.projectOwnerMayEnable(PROJECT, wrapperId), is(true));
         assertThat(commandService.projectOwnerMayEnable(PROJECT, command.id(), "a-wrapper"), is(true));
+
+        commandService.enableForProject(PROJECT, wrapperId, USERNAME, "test");
+        assertThat(commandService.projectOwnerMayEnable(PROJECT, wrapperId), is(true));
+        assertThat(commandService.projectOwnerMayEnable(OTHER_PROJECT, wrapperId), is(true));
     }
 
     @Test

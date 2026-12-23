@@ -10,6 +10,7 @@ import org.nrg.containers.model.orchestration.auto.Orchestration;
 import org.nrg.containers.model.orchestration.auto.OrchestrationProject;
 import org.nrg.containers.model.orchestration.entity.OrchestrationEntity;
 import org.nrg.containers.services.CommandEntityService;
+import org.nrg.containers.services.CommandService;
 import org.nrg.containers.services.ContainerConfigService;
 import org.nrg.containers.services.OrchestrationEntityService;
 import org.nrg.containers.services.OrchestrationService;
@@ -35,15 +36,17 @@ public class OrchestrationServiceImpl implements OrchestrationService {
     private final OrchestrationEntityService orchestrationEntityService;
     private final CommandEntityService commandEntityService;
     private final ContainerConfigService containerConfigService;
+    private final CommandService commandService;
 
     @Autowired
     public OrchestrationServiceImpl(final OrchestrationEntityService orchestrationEntityService,
                                     final CommandEntityService commandEntityService,
-
-                                    final ContainerConfigService containerConfigService) {
+                                    final ContainerConfigService containerConfigService,
+                                    final CommandService commandService) {
         this.orchestrationEntityService = orchestrationEntityService;
         this.commandEntityService = commandEntityService;
         this.containerConfigService = containerConfigService;
+        this.commandService = commandService;
     }
 
     @Override
@@ -110,9 +113,13 @@ public class OrchestrationServiceImpl implements OrchestrationService {
             List<Long> notEnabled = wrapperIdsNotEnabledForProject(project, orch);
             if (!containerManager) {
                 List<Long> needContainerManager = notEnabled.stream()
-                        .filter(w -> !projectOwnerMayEnable(w))
+                        .filter(w -> !projectOwnerMayEnable(project, w))
                         .collect(Collectors.toList());
                 if (!needContainerManager.isEmpty()) {
+                    // a private command isn't shown until it's enabled for the project, so neither is its orchestration
+                    if (needContainerManager.stream().anyMatch(this::isPrivate)) {
+                        continue;
+                    }
                     unavailable.add(orch);
                     wrapperIdsNeedingContainerManager.put(orch.getId(), needContainerManager);
                     continue;
@@ -141,16 +148,24 @@ public class OrchestrationServiceImpl implements OrchestrationService {
     }
 
     /**
-     * A project owner may enable a public command that is enabled for the site. Protected and private commands
+     * A project owner may enable a command for a project when it is enabled for the site and
+     * {@link CommandService#projectOwnerMayEnable(String, long)} allows it. Protected and private commands
      * are enabled for a project by a Container Manager.
      */
-    private boolean projectOwnerMayEnable(long wrapperId) {
+    private boolean projectOwnerMayEnable(String project, long wrapperId) {
         if (!containerConfigService.isEnabledForSite(wrapperId)) {
             return false;
         }
         try {
-            CommandVisibility visibility = commandEntityService.getCommandByWrapperId(wrapperId).getVisibilityType();
-            return visibility == null || visibility == CommandVisibility.PUBLIC_CONTAINER;
+            return commandService.projectOwnerMayEnable(project, wrapperId);
+        } catch (NotFoundException e) {
+            return false;
+        }
+    }
+
+    private boolean isPrivate(long wrapperId) {
+        try {
+            return commandEntityService.getCommandByWrapperId(wrapperId).getVisibilityType() == CommandVisibility.PRIVATE_CONTAINER;
         } catch (NotFoundException e) {
             return false;
         }
@@ -166,14 +181,15 @@ public class OrchestrationServiceImpl implements OrchestrationService {
     public void setProjectOrchestration(String project, long orchestrationId, UserI user, boolean containerManager)
             throws NotFoundException, ContainerConfigService.CommandConfigurationException, UnauthorizedException {
         Orchestration orchestration = retrieve(orchestrationId);
+        List<Long> notEnabled = wrapperIdsNotEnabledForProject(project, orchestration);
+        // checked first, so the refusal doesn't name an orchestration the user isn't shown
+        if (!containerManager && !notEnabled.stream().allMatch(w -> projectOwnerMayEnable(project, w))) {
+            throw new UnauthorizedException("Orchestration " + orchestrationId + " includes a command that a " +
+                    "Container Manager has to enable for this project before the orchestration can be selected.");
+        }
         if (!orchestration.isEnabled()) {
             throw new InvalidParameterException("Orchestration " + orchestration.getName() + " (" +
                     orchestrationId + ") cannot be added to a project because it is not enabled.");
-        }
-        List<Long> notEnabled = wrapperIdsNotEnabledForProject(project, orchestration);
-        if (!containerManager && !notEnabled.stream().allMatch(this::projectOwnerMayEnable)) {
-            throw new UnauthorizedException("Orchestration " + orchestrationId + " includes a command that a " +
-                    "Container Manager has to enable for this project before the orchestration can be selected.");
         }
         // enable the commands first, so a failure leaves the project's selection as it was
         for (Long wrapperId : notEnabled) {

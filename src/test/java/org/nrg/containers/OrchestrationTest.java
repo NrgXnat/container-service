@@ -95,13 +95,18 @@ public class OrchestrationTest {
         long publicWrapperId = o.getWrapperIds().get(0);
         setVisibility(restrictedWrapperId, visibility);
 
-        //Listed as unavailable for a project owner, naming the command a Container Manager has to enable,
-        //and the owner can't select it
+        //With a protected command: listed as unavailable for a project owner, naming the command a Container
+        //Manager has to enable. With a private command: not listed for them at all. Either way they can't select it
         OrchestrationProject op = orchestrationService.getAvailableForProject(PROJECT, false);
         assertThat(op.getAvailableOrchestrations(), hasSize(0));
         assertThat(op.getWrapperIdsToEnable().isEmpty(), is(true));
-        assertThat(op.getUnavailableOrchestrations(), contains(o));
-        assertThat(op.getWrapperIdsNeedingContainerManager().get(o.getId()), contains(restrictedWrapperId));
+        if (visibility == CommandVisibility.PRIVATE_CONTAINER) {
+            assertThat(op.getUnavailableOrchestrations(), hasSize(0));
+            assertThat(op.getWrapperIdsNeedingContainerManager().isEmpty(), is(true));
+        } else {
+            assertThat(op.getUnavailableOrchestrations(), contains(o));
+            assertThat(op.getWrapperIdsNeedingContainerManager().get(o.getId()), contains(restrictedWrapperId));
+        }
         try {
             orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
             fail("A project owner selected an orchestration with a " + visibility.getVisibilityType() + " command");
@@ -428,10 +433,16 @@ public class OrchestrationTest {
         Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
         orchestrationService.setEnabled(o.getId(), false, user);
 
-        expectedException.expect(InvalidParameterException.class);
-        expectedException.expectMessage("Orchestration " + o.getName() + " (" +
-                o.getId()+ ") cannot be added to a project because it is not enabled.");
-        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
+        try {
+            orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
+            fail("Selected an orchestration that is disabled for the site");
+        } catch (InvalidParameterException e) {
+            assertThat(e.getMessage(), is("Orchestration " + o.getName() + " (" +
+                    o.getId() + ") cannot be added to a project because it is not enabled."));
+        }
+        for (long wrapperId : o.getWrapperIds()) {
+            assertThat(commandService.isEnabledForProject(PROJECT, wrapperId), is(false));
+        }
     }
 
     @Test

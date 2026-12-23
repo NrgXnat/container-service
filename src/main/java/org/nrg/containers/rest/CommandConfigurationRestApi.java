@@ -157,9 +157,8 @@ public class CommandConfigurationRestApi extends AbstractXapiRestController {
                                                     final @RequestParam(required = false) String reason)
             throws CommandConfigurationException, NotFoundException, UnauthorizedException {
         final UserI userI = XDAT.getUserDetails();
-        if (enable) {
-            checkMayEnableForProjectOrThrow(project, commandService.projectOwnerMayEnable(project, commandId, wrapperName));
-        }
+        // checked whatever enable is, so defaults aren't saved for a command the project doesn't have yet
+        checkMayEnableForProjectOrThrow(project, commandService.projectOwnerMayEnable(project, commandId, wrapperName));
 
         commandService.configureForProject(commandConfiguration, project, commandId, wrapperName, enable, userI.getLogin(), reason);
         return new ResponseEntity<>(HttpStatus.CREATED);
@@ -174,9 +173,8 @@ public class CommandConfigurationRestApi extends AbstractXapiRestController {
                                                     final @RequestParam(required = false) String reason)
             throws CommandConfigurationException, NotFoundException, UnauthorizedException {
         final UserI userI = XDAT.getUserDetails();
-        if (enable) {
-            checkMayEnableForProjectOrThrow(project, commandService.projectOwnerMayEnable(project, wrapperId));
-        }
+        // checked whatever enable is, so defaults aren't saved for a command the project doesn't have yet
+        checkMayEnableForProjectOrThrow(project, commandService.projectOwnerMayEnable(project, wrapperId));
 
         commandService.configureForProject(commandConfiguration, project, wrapperId, enable, userI.getLogin(), reason);
         return new ResponseEntity<>(HttpStatus.CREATED);

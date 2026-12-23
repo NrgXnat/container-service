@@ -70,9 +70,9 @@ public class OrchestrationTestConfig {
     @Bean
     public OrchestrationService orchestrationService(final OrchestrationEntityService orchestrationEntityService,
                                                      final CommandEntityService commandEntityService,
-
-                                                     final ContainerConfigService containerConfigService) {
-        return new OrchestrationServiceImpl(orchestrationEntityService, commandEntityService, containerConfigService);
+                                                     final ContainerConfigService containerConfigService,
+                                                     final CommandService commandService) {
+        return new OrchestrationServiceImpl(orchestrationEntityService, commandEntityService, containerConfigService, commandService);
     }
 
     @Bean
