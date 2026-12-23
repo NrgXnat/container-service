@@ -590,6 +590,16 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                             refreshCommandWrapperList(wrapper.id);
                             projCommandOrchestrationManager.init();
                             XNAT.ui.banner.top(2000, '<b>' + wrapper.name+ '</b> ' + status, 'success');
+                        },
+                        fail: function(e){
+                            // the change was not saved, so put the switch back
+                            checkbox.checked = !enabled;
+                            projCommandConfigManager.setMasterEnableSwitch();
+                            if (enabled && e.status === 401) {
+                                XNAT.ui.banner.top(5000, 'A Container Manager has to enable <b>' + escapeHtml(wrapper.name) + '</b> for this ' + projectDataTypeSingularName.toLowerCase() + '.', 'error');
+                            } else {
+                                errorHandler(e, 'Could not ' + (enabled ? 'enable' : 'disable') + ' ' + wrapper.name);
+                            }
                         }
                     });
                     projCommandConfigManager.setMasterEnableSwitch();
@@ -715,29 +725,35 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
   projCommandConfigManager.getAll().done(function(data) {
             commandList = data;
 
+            function buildCommandRows() {
+                if (commandList.length) {
+                    commandList.forEach(function(command){
+                        if (command.xnat) { // if an xnat wrapper has been defined for this command...
+                            for (var k = 0, l = command.xnat.length; k < l; k++) {
+                                handleCommand(command, command.xnat[k]);
+                            }
+                        }
+                    });
+                } else {
+                    showNoCommandExists();
+                }
+            }
+
             // the user's roles decide which commands are listed, so read them before building the rows.
             // once the command list is known, initialize the automation and orchestration panels
             XNAT.xhr.getJSON({
                 url: restUrl('/xapi/users/' + PAGE.username + '/roles'),
                 success: function (userRoles) {
                     isContainerManager = (userRoles.indexOf('ContainerManager') >= 0);
-                    if (commandList.length) {
-                        commandList.forEach(function(command){
-                            if (command.xnat) { // if an xnat wrapper has been defined for this command...
-                                for (var k = 0, l = command.xnat.length; k < l; k++) {
-                                    handleCommand(command, command.xnat[k]);
-                                }
-                            }
-                        });
-                    } else {
-                        showNoCommandExists();
-                    }
+                    buildCommandRows();
 
                     XNAT.plugin.containerService.isAdmin = (userRoles.indexOf('Administrator') >= 0);
                     XNAT.plugin.containerService.commandAutomation.init();
                     projCommandOrchestrationManager.init();
                 },
                 fail: function (e) {
+                    // without the roles, list the commands as for a user who isn't a Container Manager
+                    buildCommandRows();
                     errorHandler(e);
                 }
             });
