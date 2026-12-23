@@ -59,7 +59,8 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
     XNAT.plugin.containerService.errorHandler = errorHandler = function(e, title){
         console.log(e);
         title = (title) ? 'Error Found: '+ title : 'Error';
-        var errormsg = (e.statusText) ? '<p><strong>Error ' + e.status + ': '+ e.statusText+'</strong></p><p>' + e.responseText + '</p>' : e;
+        // the response text is shown as text: it can include names that users typed
+        var errormsg = (e.statusText) ? '<p><strong>Error ' + e.status + ': '+ escapeHtml(e.statusText)+'</strong></p><p>' + escapeHtml(e.responseText || '') + '</p>' : e;
         xmodal.alert({
             title: title,
             content: errormsg,

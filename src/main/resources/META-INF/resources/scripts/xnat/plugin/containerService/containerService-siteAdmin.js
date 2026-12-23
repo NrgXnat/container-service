@@ -78,7 +78,8 @@ XNAT.plugin.containerService.assignProjectlauncher = assignProjectlauncher = get
         console.log(e);
         title = (title) ? 'Error Found: '+ title : 'Error';
         closeAll = (closeAll === undefined) ? true : closeAll;
-        var errormsg = (e.statusText) ? '<p><strong>Error ' + e.status + ': '+ e.statusText+'</strong></p><p>' + e.responseText + '</p>' : e;
+        // the response text is shown as text: it can include names that users typed
+        var errormsg = (e.statusText) ? '<p><strong>Error ' + e.status + ': '+ escapeHtml(e.statusText)+'</strong></p><p>' + escapeHtml(e.responseText || '') + '</p>' : e;
         XNAT.dialog.open({
             width: 450,
             title: title,
@@ -3299,7 +3300,13 @@ XNAT.plugin.containerService.assignProjectlauncher = assignProjectlauncher = get
                     e.preventDefault();
                     commandOrchestrationManager.dialog(o);
                 }
-            }, [['b', o.name]]);
+            }, [nameEl(o)]);
+        }
+
+        function nameEl(o){
+            const el = spawn('b');
+            el.textContent = o.name;
+            return el;
         }
 
         function editButton(o){
@@ -3378,7 +3385,7 @@ XNAT.plugin.containerService.assignProjectlauncher = assignProjectlauncher = get
                         success: function(){
                             checkbox.value = enabled;
                             commandConfigManager.refreshTable();
-                            XNAT.ui.banner.top(1000, '<b>' + o.name+ '</b> ' + status, 'success');
+                            XNAT.ui.banner.top(1000, '<b>' + escapeHtml(o.name) + '</b> ' + status, 'success');
                         },
                         fail: function(e){
                             errorHandler(e, 'Unable to set status to ' + status);
@@ -3390,7 +3397,7 @@ XNAT.plugin.containerService.assignProjectlauncher = assignProjectlauncher = get
             });
 
             return spawn('div.center', [
-                spawn('label.switchbox|title=' + o.name, [
+                spawn('label.switchbox', { title: o.name }, [
                     ckbox,
                     ['span.switchbox-outer', [['span.switchbox-inner']]]
                 ])
