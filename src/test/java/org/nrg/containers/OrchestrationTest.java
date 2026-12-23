@@ -429,6 +429,54 @@ public class OrchestrationTest {
 
     @Test
     @DirtiesContext
+    public void testSelectedOrchestrationGainingProtectedCommandStaysReported() throws Exception {
+        assertSelectedOrchestrationGainingRestrictedCommandStaysReported(CommandVisibility.PROTECTED_CONTAINER);
+    }
+
+    @Test
+    @DirtiesContext
+    public void testSelectedOrchestrationGainingPrivateCommandStaysReported() throws Exception {
+        assertSelectedOrchestrationGainingRestrictedCommandStaysReported(CommandVisibility.PRIVATE_CONTAINER);
+    }
+
+    private void assertSelectedOrchestrationGainingRestrictedCommandStaysReported(CommandVisibility visibility) throws Exception {
+        Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
+        orchestrationService.setProjectOrchestration(PROJECT, o.getId(), user, false);
+
+        //An admin adds a restricted command that isn't enabled for the project to the selected orchestration
+        final Command added = commandService.create(Command.builder()
+                .name("added")
+                .image(BUSYBOX)
+                .version("0")
+                .commandLine("/bin/sh -c \"echo hi 4; exit 0\"")
+                .visibility(visibility.getVisibilityType())
+                .addCommandWrapper(CommandWrapper.builder()
+                        .name("placeholder4")
+                        .contexts("xnat:imageSessionData")
+                        .addExternalInput(Command.CommandWrapperExternalInput.builder()
+                                .name("session")
+                                .type(CommandWrapperInputType.SESSION.getName())
+                                .build())
+                        .build())
+                .build());
+        final long addedWrapperId = added.xnatCommandWrappers().get(0).id();
+        commandService.enableForSite(addedWrapperId, user.getUsername(), "test");
+        List<Long> wrapperIds = new ArrayList<>(o.getWrapperIds());
+        wrapperIds.add(addedWrapperId);
+        o.setWrapperIds(wrapperIds);
+        o = orchestrationService.createOrUpdate(o);
+        assertThat(orchestrationService.findForProject(PROJECT), is(o));
+
+        //The owner is told it is still selected, as unavailable, so they can see it and clear it
+        OrchestrationProject op = orchestrationService.getAvailableForProject(PROJECT, false);
+        assertThat(op.getAvailableOrchestrations(), hasSize(0));
+        assertThat(op.getUnavailableOrchestrations(), contains(o));
+        assertThat(op.getSelectedOrchestrationId(), is(o.getId()));
+        assertThat(op.getWrapperIdsNeedingContainerManager().get(o.getId()), contains(addedWrapperId));
+    }
+
+    @Test
+    @DirtiesContext
     public void testAddDisabledToProject() throws Exception {
         Orchestration o = orchestrationService.createOrUpdate(ORCHESTRATION);
         orchestrationService.setEnabled(o.getId(), false, user);

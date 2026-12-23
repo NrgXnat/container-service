@@ -460,6 +460,8 @@ public class CommandConfigurationRestApiTest {
     }
 
     private UserI mockProjectOwner() throws Exception {
+        // another test may have saved a configuration as "owner" on the shared mock
+        Mockito.clearInvocations(mockConfigService);
         final UserI owner = Mockito.mock(UserI.class);
         when(owner.getLogin()).thenReturn("owner");
         when(owner.getUsername()).thenReturn("owner");

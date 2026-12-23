@@ -693,6 +693,8 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                     });
                     if (leftEnabled) {
                         XNAT.ui.banner.top(5000, 'Protected and private commands were left enabled. Only a Container Manager can enable them again.', 'note');
+                        // no row may have changed, so set the master switch from the rows
+                        projCommandConfigManager.setMasterEnableSwitch();
                     }
                     if (atleastOneRowHasACheckBox) {
                         XNAT.ui.banner.top(2000, 'All commands <b>'+enabledFlag+'</b>.', 'success');
@@ -821,6 +823,7 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                 },
                 fail: function (e) {
                     // without the roles, list the commands as for a user who isn't a Container Manager
+                    XNAT.plugin.containerService.commandAutomation.init();
                     buildCommandRows().then(function () {
                         projCommandOrchestrationManager.init();
                     });
@@ -1056,6 +1059,8 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                             url: rootUrl('/xapi/orchestration/project/' + projectId),
                             success: function () {
                                 XNAT.ui.banner.top(1000, 'Orchestration removed', 'success');
+                                // an unavailable row may have said it was selected
+                                projCommandOrchestrationManager.init();
                             },
                             fail: function (e) {
                                 errorHandler(e);
@@ -1109,7 +1114,8 @@ XNAT.plugin.containerService = getObject(XNAT.plugin.containerService || {});
                         .td([ textEl('span', o.name) ])
                         .td(commandsCell(o))
                         .td([ spawn('div.center', [
-                            spawn('span', { style: { color: '#808080' } }, o.enabled ? 'unavailable' : 'disabled')
+                            spawn('span', { style: { color: '#808080' } },
+                                (o.enabled ? 'unavailable' : 'disabled') + (data.selectedOrchestrationId === o.id ? ' (selected)' : ''))
                         ]) ])
                 })
             },

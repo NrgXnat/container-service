@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -109,6 +110,7 @@ public class OrchestrationServiceImpl implements OrchestrationService {
         Map<Long, List<Long>> wrapperIdsToEnable = new HashMap<>();
         List<Orchestration> unavailable = new ArrayList<>();
         Map<Long, List<Long>> wrapperIdsNeedingContainerManager = new HashMap<>();
+        final Long selected = orchestrationProject.getSelectedOrchestrationId();
         for (Orchestration orch : orchestrationProject.getAvailableOrchestrations()) {
             List<Long> notEnabled = wrapperIdsNotEnabledForProject(project, orch);
             if (!containerManager) {
@@ -116,8 +118,9 @@ public class OrchestrationServiceImpl implements OrchestrationService {
                         .filter(w -> !projectOwnerMayEnable(project, w))
                         .collect(Collectors.toList());
                 if (!needContainerManager.isEmpty()) {
-                    // a private command isn't shown until it's enabled for the project, so neither is its orchestration
-                    if (needContainerManager.stream().anyMatch(this::isPrivate)) {
+                    // a private command isn't shown until it's enabled for the project, so neither is its orchestration,
+                    // unless the project has it selected already
+                    if (!Objects.equals(selected, orch.getId()) && needContainerManager.stream().anyMatch(this::isPrivate)) {
                         continue;
                     }
                     unavailable.add(orch);
@@ -130,9 +133,11 @@ public class OrchestrationServiceImpl implements OrchestrationService {
                 wrapperIdsToEnable.put(orch.getId(), notEnabled);
             }
         }
+        // reported when it's unavailable too, so the page shows the project's selection and the owner can clear it
         Long selectedOrchestrationId = null;
-        if (orchestrationProject.getSelectedOrchestrationId() != null && available.stream().anyMatch(o -> o.getId() == orchestrationProject.getSelectedOrchestrationId())) {
-            selectedOrchestrationId = orchestrationProject.getSelectedOrchestrationId();
+        if (selected != null && (available.stream().anyMatch(o -> o.getId() == selected)
+                || unavailable.stream().anyMatch(o -> o.getId() == selected))) {
+            selectedOrchestrationId = selected;
         }
         OrchestrationProject result = new OrchestrationProject(available, selectedOrchestrationId);
         result.setWrapperIdsToEnable(wrapperIdsToEnable);
